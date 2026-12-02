@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
@@ -29,6 +29,8 @@ public class TitleScreen : MonoBehaviour
 
     void Awake()
     {
+        // 從車廠按「出發實測」過來：不顯示開始畫面和開場運鏡
+        if (TestDriveSession.GoingToCity) { enabled = false; return; }
         if (cameraIntro == null) cameraIntro = FindFirstObjectByType<CameraIntro>();
         // 運鏡結束後在車廠門口顯示「進入車廠」
         if (GetComponent<FactoryEntrance>() == null)

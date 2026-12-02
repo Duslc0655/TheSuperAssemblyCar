@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
@@ -39,6 +39,49 @@ public class GridBuilder : MonoBehaviour
         yHint = ySave + BtnH + 4;
         panelRect = new Rect(10, 10, PanelW, yHint + 60);
         RebuildGhost();
+
+        // 從城市實測回來：把剛剛開出去的車擺回格子上
+        if (TestDriveSession.ReturningToFactory && TestDriveSession.Blueprint != null)
+        {
+            LoadBlueprint(TestDriveSession.Blueprint);
+            carName = TestDriveSession.Blueprint.name;
+            TestDriveSession.ReturningToFactory = false;
+        }
+    }
+
+    // ───────────────────────── 給車廠選單用（出發實測） ─────────────────────────
+
+    /// <summary>把目前格子上的車做成藍圖；不能開的車回傳 false 並給原因。</summary>
+    public bool TryMakeBlueprint(out CarBlueprint bp, out string error)
+    {
+        bp = null; error = null;
+        if (testDriving) ToggleTestDrive();   // 先結束車廠裡的試駕，方塊擺回格子
+        if (blocks.Count == 0) { error = "先放一些方塊"; return false; }
+        VehicleStats st = CurrentStats();
+        if (st.Overloaded) { error = "超過負荷值（" + st.load.ToString("0.#") + " / " + st.loadCapacity.ToString("0.#") + "），加主體或拿掉零件"; return false; }
+        int engines = CountOf(PartType.Engine), wheels = CountOf(PartType.Wheel);
+        if (engines == 0) { error = "車子沒有引擎"; return false; }
+        if (wheels == 0) { error = "車子沒有輪胎"; return false; }
+
+        bp = new CarBlueprint { name = string.IsNullOrWhiteSpace(carName) ? "MyCar" : carName };
+        foreach (var kv in blocks)
+        {
+            PartDef d = kv.Value.GetComponent<BlockInfo>().def;
+            bp.blocks.Add(new BlueprintBlock { x = kv.Key.x, y = kv.Key.y, z = kv.Key.z, part = d.type.ToString() });
+        }
+        return true;
+    }
+
+    public void LoadBlueprint(CarBlueprint bp)
+    {
+        if (bp == null) return;
+        if (testDriving) ToggleTestDrive();
+        ClearAll();
+        foreach (var b in bp.blocks)
+        {
+            PartDef def = CarLibrary.FindPart(b.part);
+            if (def != null) PlaceBlock(new Vector3Int(b.x, b.y, b.z), def);
+        }
     }
 
     // 被關掉時（例如車廠選單切到別的功能）把預覽方塊藏起來

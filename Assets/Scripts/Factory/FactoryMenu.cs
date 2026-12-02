@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 using UnityEngine.UI;
 
 // 車廠內部右側選單（暫定）：顧客訂單、組裝。
@@ -16,7 +16,7 @@ public class FactoryMenu : MonoBehaviour
     readonly Color activeColor = new Color(0.80f, 0.20f, 0.18f, 1f);
 
     GridBuilder builder;
-    Button ordersBtn, assemblyBtn;
+    Button ordersBtn, assemblyBtn, driveBtn, departBtn;
     GameObject ordersPanel;
     Text hint;
     Image hintBg;
@@ -37,7 +37,9 @@ public class FactoryMenu : MonoBehaviour
 
         UiKit.EnsureEventSystem();
         Build();
-        SetMode(Mode.None);
+        // 從城市實測回來就直接回到組裝
+        SetMode(TestDriveSession.ReturningToFactory ? Mode.Assembly : Mode.None);
+        RefreshDrive();
     }
 
     void Build()
@@ -64,6 +66,15 @@ public class FactoryMenu : MonoBehaviour
         ordersBtn.onClick.AddListener(() => SetMode(mode == Mode.Orders ? Mode.None : Mode.Orders));
         assemblyBtn = MenuButton(pr, "組裝", -290f);
         assemblyBtn.onClick.AddListener(() => SetMode(mode == Mode.Assembly ? Mode.None : Mode.Assembly));
+
+        // 出發實測：選好駕駛模式，把組好的車開到城市
+        driveBtn = MenuButton(pr, "駕駛：玩家親駕", -420f);
+        driveBtn.onClick.AddListener(ToggleDrive);
+        departBtn = MenuButton(pr, "出發實測", -530f);
+        UiKit.SetButtonColor(departBtn, new Color(0.13f, 0.45f, 0.26f, 1f));
+        departBtn.onClick.AddListener(Depart);
+        var dnote = UiKit.Label(pr, "DriveNote", "出發前選駕駛模式\n到城市後按 N 也能切換", 20, FontStyle.Normal, new Color(1f, 1f, 1f, 0.5f));
+        UiKit.Anchor(dnote.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, -625f), new Vector2(300, 60));
 
         var note = UiKit.Label(pr, "Note", "（選單項目暫定）", 22, FontStyle.Normal, new Color(1f, 1f, 1f, 0.45f));
         UiKit.Anchor(note.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0, 30), new Vector2(300, 40));
@@ -97,6 +108,39 @@ public class FactoryMenu : MonoBehaviour
         return b;
     }
 
+    void RefreshDrive()
+    {
+        var t = driveBtn.GetComponentInChildren<Text>();
+        if (t != null) t.text = TestDriveSession.NpcDrive ? "駕駛：NPC 自動" : "駕駛：玩家親駕";
+    }
+
+    void ToggleDrive()
+    {
+        TestDriveSession.NpcDrive = !TestDriveSession.NpcDrive;
+        RefreshDrive();
+    }
+
+    void Depart()
+    {
+        if (builder == null) { Flash("找不到組車系統（GridBuilder）"); return; }
+        CarBlueprint bp;
+        string err;
+        if (!builder.TryMakeBlueprint(out bp, out err))
+        {
+            if (mode != Mode.Assembly) SetMode(Mode.Assembly);
+            Flash("還不能出發：" + err);
+            return;
+        }
+        TestDriveSession.GoToCity(bp, TestDriveSession.NpcDrive);
+    }
+
+    void Flash(string msg)
+    {
+        hint.text = msg;
+        hintBg.gameObject.SetActive(true);
+        lastText = null;
+    }
+
     void SetMode(Mode m)
     {
         mode = m;
@@ -108,7 +152,7 @@ public class FactoryMenu : MonoBehaviour
         switch (m)
         {
             case Mode.Assembly:
-                hint.text = "組裝｜左鍵放零件　右鍵刪除　1–7 換零件　中鍵拖曳旋轉視角\n試駕｜T 開始／結束　WASD 駕駛　Shift 煞車　Space 手煞車";
+                hint.text = "組裝｜左鍵放零件　右鍵刪除　1–7 換零件　中鍵拖曳旋轉視角\n試駕｜T 開始／結束　WASD 駕駛　Shift 煞車　Space 手煞車\n實測｜右邊選駕駛模式，按「出發實測」開到城市";
                 break;
             case Mode.Orders:
                 hint.text = "";

@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 using UnityEngine.InputSystem;
 
 public class OrbitCamera : MonoBehaviour
@@ -10,6 +10,9 @@ public class OrbitCamera : MonoBehaviour
     public float maxDistance = 30f;
     public float rotateSpeed = 0.2f;
     public float zoomSpeed = 1f;
+    [Tooltip("開啟後鏡頭會慢慢轉到車子後方（城市實測用）")]
+    public bool chase = false;
+    public float chaseSpeed = 2.5f;
 
     float yaw, pitch;
 
@@ -27,11 +30,18 @@ public class OrbitCamera : MonoBehaviour
         if (mouse == null) return;
 
         bool altLeft = kb != null && kb.leftAltKey.isPressed && mouse.leftButton.isPressed;
-        if (mouse.middleButton.isPressed || altLeft)
+        bool dragging = mouse.middleButton.isPressed || altLeft;
+        if (dragging)
         {
             Vector2 d = mouse.delta.ReadValue();
             yaw += d.x * rotateSpeed;
             pitch = Mathf.Clamp(pitch - d.y * rotateSpeed, 5f, 85f);
+        }
+        else if (chase && followTarget != null)
+        {
+            Vector3 f = followTarget.forward; f.y = 0f;
+            if (f.sqrMagnitude > 1e-4f)
+                yaw = Mathf.LerpAngle(yaw, Mathf.Atan2(f.x, f.z) * Mathf.Rad2Deg, 1f - Mathf.Exp(-chaseSpeed * Time.deltaTime));
         }
 
         float scroll = mouse.scroll.ReadValue().y;

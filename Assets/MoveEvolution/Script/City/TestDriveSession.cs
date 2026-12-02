@@ -1,0 +1,39 @@
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+/// <summary>
+/// 車廠 ↔ 城市之間要帶的資料：玩家組好的車（藍圖）、要玩家開還是 NPC 開。
+/// 換場景時靜態欄位不會消失，所以直接放這裡。
+/// </summary>
+public static class TestDriveSession
+{
+    public const string CityScene = "SampleScene";
+    public const string FactoryScene = "CarBuilder";
+
+    public static CarBlueprint Blueprint;
+    public static bool NpcDrive;              // false = 玩家親駕，true = NPC 自動
+    public static bool GoingToCity;           // 城市場景載入時要生成玩家的車（並跳過開始畫面）
+    public static bool ReturningToFactory;    // 回到車廠時要把藍圖擺回格子上
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    static void Reset()
+    {
+        Blueprint = null; NpcDrive = false; GoingToCity = false; ReturningToFactory = false;
+    }
+
+    public static void GoToCity(CarBlueprint bp, bool npcDrive)
+    {
+        Blueprint = bp;
+        NpcDrive = npcDrive;
+        GoingToCity = true;
+        ReturningToFactory = false;
+        SceneManager.LoadScene(CityScene);
+    }
+
+    public static void BackToFactory()
+    {
+        GoingToCity = false;
+        ReturningToFactory = Blueprint != null;
+        SceneManager.LoadScene(FactoryScene);
+    }
+}

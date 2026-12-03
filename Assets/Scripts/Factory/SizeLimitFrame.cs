@@ -1,0 +1,251 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+/// <summary>
+/// 組裝時的尺寸紅框：依目前訂單的車型（汽車／機車）限制寬度、高度、長度。
+/// 紅框固定在格子中央（左右、前後都以原點置中，從地面往上算）。
+///   H：切換「只在超出時顯示」（預設）／「常駐顯示」
+/// 紅框外不能放零件（GridBuilder.placeCheck）。預覽方塊在框外時會變紅。
+/// 換訂單或讀檔後若有方塊在框外：紅框閃爍、那些方塊變紅，也不能出發實測。
+/// 由 FactoryMenu 自動加上。
+/// </summary>
+public class SizeLimitFrame : MonoBehaviour
+{
+    public GridBuilder builder;
+    public float lineWidth = 0.06f;
+
+    // 預設隱藏（只在超出或預覽方塊在框外時出現），H 切換成常駐；切到城市再回來也記得
+    public static bool AlwaysShow = false;
+
+    static readonly Color FrameColor = new Color(0.95f, 0.12f, 0.10f);
+    static readonly Color OutTint = new Color(1f, 0.15f, 0.12f);
+
+    public string Status { get; private set; } = "";
+    public int OutsideCount { get; private set; }
+
+    Transform frameRoot;
+    readonly Transform[] edges = new Transform[12];
+    readonly Renderer[] edgeRenderers = new Renderer[12];
+    Vector3 lastMin, lastMax;
+
+    readonly Dictionary<GameObject, bool> tinted = new Dictionary<GameObject, bool>();
+    GameObject lastGhost;
+    Color ghostBase;
+    bool ghostRed;
+    bool wasActive;
+
+    // ───────── 規則（出發實測的檢查也用這個） ─────────
+
+    public static int MinX(SizeLimit lim) { return -((lim.width - 1) / 2); }
+    public static int MinZ(SizeLimit lim) { return -((lim.length - 1) / 2); }
+
+    public static bool InBounds(Vector3Int c, SizeLimit lim)
+    {
+        int x0 = MinX(lim), z0 = MinZ(lim);
+        return c.x >= x0 && c.x < x0 + lim.width
+            && c.y >= 0 && c.y < lim.height
+            && c.z >= z0 && c.z < z0 + lim.length;
+    }
+
+    /// <summary>藍圖有沒有方塊在紅框外。</summary>
+    public static bool Check(CarBlueprint bp, CustomerOrder order, out string error)
+    {
+        error = null;
+        if (bp == null || order == null) return true;
+        var lim = VehicleClasses.Limit(order.vehicleClass);
+        int n = 0;
+        foreach (var b in bp.blocks)
+            if (!InBounds(new Vector3Int(b.x, b.y, b.z), lim)) n++;
+        if (n == 0) return true;
+        error = "有 " + n + " 個方塊超出紅框（" + VehicleClasses.Describe(order.vehicleClass) + "）";
+        return false;
+    }
+
+    // ───────── 紅框 ─────────
+
+    void Awake()
+    {
+        frameRoot = new GameObject("SizeLimitFrame").transform;
+        frameRoot.SetParent(transform, false);
+        for (int i = 0; i < 12; i++)
+        {
+            var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            go.name = "Edge" + i;
+            DestroyImmediate(go.GetComponent<Collider>());   // 不能擋到放零件的射線
+            go.transform.SetParent(frameRoot, false);
+            var r = go.GetComponent<Renderer>();
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            r.receiveShadows = false;
+            edges[i] = go.transform;
+            edgeRenderers[i] = r;
+        }
+        SetFrameColor(FrameColor);
+        frameRoot.gameObject.SetActive(false);
+    }
+
+    void OnDisable()
+    {
+        if (frameRoot != null) frameRoot.gameObject.SetActive(false);
+        ClearTints();
+        Status = "";
+    }
+
+    void LateUpdate()
+    {
+        var order = OrderBook.Current;
+        bool active = builder != null && builder.isActiveAndEnabled && !builder.IsTestDriving && order != null;
+        if (!active)
+        {
+            if (wasActive) { frameRoot.gameObject.SetActive(false); ClearTints(); Status = ""; OutsideCount = 0; }
+            wasActive = false;
+            return;
+        }
+        wasActive = true;
+
+        var kb = Keyboard.current;
+        if (kb != null && kb.hKey.wasPressedThisFrame && GUIUtility.keyboardControl == 0)
+            AlwaysShow = !AlwaysShow;
+
+        var lim = VehicleClasses.Limit(order.vehicleClass);
+        float cs = builder.cellSize;
+
+        // 已放的方塊
+        int outside = 0, count = 0;
+        int minX = int.MaxValue, maxX = int.MinValue, maxY = -1, minZ = int.MaxValue, maxZ = int.MinValue;
+        foreach (var kv in builder.Blocks)
+        {
+            Vector3Int c = kv.Key;
+            bool ok = InBounds(c, lim);
+            if (!ok) outside++;
+            Tint(kv.Value, !ok);
+            count++;
+            minX = Mathf.Min(minX, c.x); maxX = Mathf.Max(maxX, c.x);
+            maxY = Mathf.Max(maxY, c.y);
+            minZ = Mathf.Min(minZ, c.z); maxZ = Mathf.Max(maxZ, c.z);
+        }
+        if (tinted.Count > count + 32) PruneTints();
+        OutsideCount = outside;
+
+        // 預覽方塊
+        bool ghostOut = false;
+        GameObject g = builder.Ghost;
+        if (g != lastGhost)
+        {
+            lastGhost = g;
+            ghostRed = false;
+            var gr = g != null ? g.GetComponentInChildren<Renderer>(true) : null;
+            if (gr != null) ghostBase = gr.material.color;
+        }
+        if (g != null && g.activeSelf)
+        {
+            Vector3 p = g.transform.position;
+            var gc = new Vector3Int(Mathf.FloorToInt(p.x / cs), Mathf.FloorToInt(p.y / cs), Mathf.FloorToInt(p.z / cs));
+            ghostOut = !InBounds(gc, lim);
+        }
+        SetGhostRed(g, ghostOut);
+
+        // 紅框大小照訂單
+        int x0 = MinX(lim), z0 = MinZ(lim);
+        Vector3 mn = new Vector3(x0 * cs, 0.02f, z0 * cs);
+        Vector3 mx = new Vector3((x0 + lim.width) * cs, lim.height * cs, (z0 + lim.length) * cs);
+        if (mn != lastMin || mx != lastMax) { SetBox(mn, mx); lastMin = mn; lastMax = mx; }
+
+        bool warn = outside > 0 || ghostOut;
+        frameRoot.gameObject.SetActive(AlwaysShow || warn);
+        if (warn)
+        {
+            float k = 0.55f + 0.45f * Mathf.Sin(Time.unscaledTime * 9f);
+            SetFrameColor(Color.Lerp(FrameColor * 0.5f, new Color(1f, 0.55f, 0.45f), k));
+        }
+        else SetFrameColor(FrameColor);
+
+        // 給操作指南顯示的文字
+        int w = count > 0 ? maxX - minX + 1 : 0;
+        int h = maxY + 1;
+        int l = count > 0 ? maxZ - minZ + 1 : 0;
+        string s = "訂單｜" + order.customer + "　" + VehicleClasses.Describe(order.vehicleClass)
+                 + "　（目前 寬 " + w + "、高 " + h + "、長 " + l + "）\n"
+                 + "紅框｜H 切換：" + (AlwaysShow ? "常駐顯示" : "只在超出時顯示");
+        if (outside > 0) s += "　<color=#ff7a6e>有 " + outside + " 個方塊超出紅框，不能出發實測</color>";
+        else if (ghostOut) s += "　<color=#ff7a6e>紅框外不能放零件</color>";
+        Status = s;
+    }
+
+    void SetBox(Vector3 mn, Vector3 mx)
+    {
+        float t = lineWidth;
+        Vector3 c = (mn + mx) * 0.5f, s = mx - mn;
+        float[] xs = { mn.x, mx.x }, ys = { mn.y, mx.y }, zs = { mn.z, mx.z };
+        int k = 0;
+        foreach (float y in ys) foreach (float z in zs) Place(k++, new Vector3(c.x, y, z), new Vector3(s.x + t, t, t));
+        foreach (float x in xs) foreach (float z in zs) Place(k++, new Vector3(x, c.y, z), new Vector3(t, s.y + t, t));
+        foreach (float x in xs) foreach (float y in ys) Place(k++, new Vector3(x, y, c.z), new Vector3(t, t, s.z + t));
+    }
+
+    void Place(int i, Vector3 pos, Vector3 size)
+    {
+        edges[i].position = pos;
+        edges[i].localScale = size;
+    }
+
+    Color lastFrameColor = new Color(-1, -1, -1);
+    void SetFrameColor(Color c)
+    {
+        if (c == lastFrameColor) return;
+        lastFrameColor = c;
+        foreach (var r in edgeRenderers)
+        {
+            var m = r.material;
+            m.color = c;
+            if (m.HasProperty("_EmissionColor"))
+            {
+                m.EnableKeyword("_EMISSION");
+                m.SetColor("_EmissionColor", c * 0.9f);
+            }
+        }
+    }
+
+    // ───────── 變紅 ─────────
+
+    void Tint(GameObject block, bool red)
+    {
+        if (block == null) return;
+        bool cur;
+        tinted.TryGetValue(block, out cur);
+        if (cur == red) return;
+        tinted[block] = red;
+        ApplyTint(block, red);
+    }
+
+    static void ApplyTint(GameObject block, bool red)
+    {
+        var info = block.GetComponent<BlockInfo>();
+        Color baseC = info != null && info.def != null ? info.def.color : Color.white;
+        Color c = red ? Color.Lerp(baseC, OutTint, 0.7f) : baseC;
+        foreach (var r in block.GetComponentsInChildren<Renderer>()) r.material.color = c;
+    }
+
+    void ClearTints()
+    {
+        foreach (var kv in tinted)
+            if (kv.Key != null && kv.Value) ApplyTint(kv.Key, false);
+        tinted.Clear();
+        if (lastGhost != null) SetGhostRed(lastGhost, false);
+    }
+
+    void PruneTints()
+    {
+        var dead = new List<GameObject>();
+        foreach (var k in tinted.Keys) if (k == null) dead.Add(k);
+        foreach (var k in dead) tinted.Remove(k);
+    }
+
+    void SetGhostRed(GameObject g, bool red)
+    {
+        if (g == null || red == ghostRed) return;
+        ghostRed = red;
+        Color c = red ? new Color(1f, 0.3f, 0.25f) : ghostBase;
+        foreach (var r in g.GetComponentsInChildren<Renderer>(true)) r.material.color = c;
+    }
+}

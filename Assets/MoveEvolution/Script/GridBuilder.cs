@@ -25,6 +25,13 @@ public class GridBuilder : MonoBehaviour
 
     const float BtnH = 34f, Gap = 4f, PanelW = 230f, StatsH = 196f;
 
+    // 給車廠的尺寸紅框用（SizeLimitFrame）
+    public IEnumerable<KeyValuePair<Vector3Int, GameObject>> Blocks => blocks;
+    public GameObject Ghost => ghost;
+    public bool IsTestDriving => testDriving;
+    /// <summary>放零件前的檢查（尺寸紅框、主體上限）：回傳 null 表示可以放，否則回傳原因。</summary>
+    public System.Func<Vector3Int, PartDef, string> placeCheck;
+
     void Start()
     {
         cam = Camera.main;
@@ -151,7 +158,10 @@ public class GridBuilder : MonoBehaviour
         if (mouse.leftButton.wasPressedThisFrame)
         {
             PartDef def = PartCatalog.All[selected];
-            if (def.maxPerCar > 0 && CountOf(def.type) >= def.maxPerCar)
+            string blocked = placeCheck != null ? placeCheck(cell, def) : null;
+            if (blocked != null)
+                hint = blocked;
+            else if (def.maxPerCar > 0 && CountOf(def.type) >= def.maxPerCar)
                 hint = def.displayName + " 一台車最多 " + def.maxPerCar + " 個";
             else
                 PlaceBlock(cell, def);

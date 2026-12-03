@@ -15,7 +15,7 @@ public class CityTestDrive : MonoBehaviour
     public string spawnNear = "Factory_Parking";
     public float cameraDistance = 7f;     // 車子在城市縮小了，鏡頭也拉近
     [Tooltip("開到城市時一格多大（公尺）。車廠是 1 格 = 1 m，5 格寬的車會佔兩條車道，所以城市裡縮小。")]
-    public float cityCellSize = 0.5f;
+    public float cityCellSize = VehicleProfile.CityCellSize;
     [Tooltip("到城市時先播「從車廠開到馬路上」的過場")]
     public bool playExitCutscene = true;
 
@@ -33,6 +33,18 @@ public class CityTestDrive : MonoBehaviour
     FactoryExitCutscene cutscene;
 
     public Transform CarTransform => car != null ? car.VehicleTransform : null;
+    public float CellSize => cityCellSize;
+    public bool InCutscene => cutscene != null && cutscene.Playing;
+    public VehicleDriver Car => car;
+    public RoadDriver AI => ai;
+
+    LevelRunner level;
+    int goalNode = -1;
+
+    public void SetPlayerInput(bool on)
+    {
+        if (playerInput != null) playerInput.enabled = on;
+    }
 
     void Awake()
     {
@@ -43,6 +55,15 @@ public class CityTestDrive : MonoBehaviour
         Vector3 pos; Quaternion rot;
         FindSpawn(out pos, out rot);
         SpawnCar(pos, rot);
+
+        // 有接委託：加上關卡（路線、事件、乘客貨物判定、結算）
+        var commission = TestDriveSession.CurrentCommission;
+        if (commission != null && car != null)
+        {
+            level = gameObject.AddComponent<LevelRunner>();
+            level.Setup(this, commission);
+            goalNode = level.goalNode;
+        }
         SetupCamera();
         BuildUI();
         ApplyMode();
@@ -111,6 +132,7 @@ public class CityTestDrive : MonoBehaviour
         ai = car.gameObject.AddComponent<RoadDriver>();
         ai.enabled = false;
         ai.speedLimitKmh = 35f;
+        ai.junctionPatience = 6f;   // 玩家的車不要在路口等太久
     }
 
     void Respawn()
@@ -149,6 +171,7 @@ public class CityTestDrive : MonoBehaviour
     void ApplyMode()
     {
         if (car == null) return;
+        if (level != null && level.Finished) return;
         if (playerInput != null) playerInput.enabled = !npc;
         if (ai != null)
         {
@@ -162,6 +185,7 @@ public class CityTestDrive : MonoBehaviour
                     : null;
                 if (route != null)
                 {
+                    if (goalNode >= 0) route.goalNode = goalNode;
                     ai.Init(car, route, idx, prof);
                     ai.enabled = true;
                 }
@@ -190,7 +214,12 @@ public class CityTestDrive : MonoBehaviour
         if (kb != null)
         {
             if (kb.nKey.wasPressedThisFrame) ToggleMode();
-            if (kb.rKey.wasPressedThisFrame) Respawn();
+            if (kb.rKey.wasPressedThisFrame)
+            {
+                // 委託中按 R：整趟重來（乘客、事件都重置）
+                if (level != null) TestDriveSession.GoToCity(TestDriveSession.Blueprint, npc);
+                else Respawn();
+            }
             if (kb.escapeKey.wasPressedThisFrame) Back();
         }
 
@@ -198,6 +227,7 @@ public class CityTestDrive : MonoBehaviour
         {
             string s = "";
             if (car == null) s = "車子無法生成（藍圖有問題）";
+            else if (level != null) s = "";
             else if (!car.IsOperational) s = "車子不能開了：" + (car.EngineCount == 0 ? "主車體沒有引擎" : "主車體沒有輪胎") + "\n按 R 放回車道，或按 Esc 回車廠修改";
             else if (npc && ai != null && ai.WaitingAtJunction) s = "NPC：路口有其他方向的車，等待中";
             statusText.text = s;
@@ -228,7 +258,7 @@ public class CityTestDrive : MonoBehaviour
         UiKit.Anchor(panel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -24f), new Vector2(430f, 330f));
         var pr = panel.rectTransform;
 
-        var title = UiKit.Label(pr, "Title", "城市實測", 40, FontStyle.Bold, Color.white);
+        var title = UiKit.Label(pr, "Title", level != null ? "委託實測" : "城市實測", 40, FontStyle.Bold, Color.white);
         UiKit.Anchor(title.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -16f), new Vector2(400f, 56f));
 
         modeBtn = UiKit.Button(pr, "ModeBtn", "", 28, new Color(0.16f, 0.17f, 0.19f, 0.95f));
@@ -237,7 +267,7 @@ public class CityTestDrive : MonoBehaviour
         modeBtn.onClick.AddListener(ToggleMode);
 
         var help = UiKit.Label(pr, "Help",
-            "N 切換駕駛　R 放回車道　Esc 回車廠\nWASD 駕駛　Shift 煞車　Space 手煞車\n中鍵拖曳轉視角　滾輪縮放",
+            (level != null ? "N 切換駕駛　R 整趟重來　Esc 回車廠" : "N 切換駕駛　R 放回車道　Esc 回車廠") + "\nWASD 駕駛　Shift 煞車　Space 手煞車\n中鍵拖曳轉視角　滾輪縮放",
             21, FontStyle.Normal, new Color(1f, 1f, 1f, 0.8f), TextAnchor.UpperLeft);
         UiKit.Anchor(help.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -160f), new Vector2(390f, 90f));
 
@@ -246,6 +276,6 @@ public class CityTestDrive : MonoBehaviour
         back.onClick.AddListener(Back);
 
         statusText = UiKit.Label(canvas.transform, "Status", "", 28, FontStyle.Bold, new Color(1f, 0.75f, 0.4f));
-        UiKit.Anchor(statusText.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -30f), new Vector2(900f, 90f));
+        UiKit.Anchor(statusText.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, level != null ? -200f : -30f), new Vector2(900f, 90f));
     }
 }

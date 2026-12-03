@@ -1,0 +1,257 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.UI;
+
+/// <summary>
+/// 實測關卡畫面：上方委託資訊、左下乘客/貨物狀態條與 G 力表、右下小地圖、事件提示、結算畫面。
+/// </summary>
+public class LevelHud : MonoBehaviour
+{
+    LevelRunner level;
+    Canvas canvas;
+    Text info, banner;
+    float bannerTimer;
+    readonly List<Image> bars = new List<Image>();
+    readonly List<Text> barTexts = new List<Text>();
+    Image gBar;
+    Text gText;
+    GameObject resultPanel;
+
+    // 小地圖
+    Camera mapCam;
+    RenderTexture mapRT;
+    RectTransform arrow;
+    const float MapSize = 75f;
+
+    public void Setup(LevelRunner lv)
+    {
+        level = lv;
+        UiKit.EnsureEventSystem();
+        canvas = UiKit.NewCanvas("LevelHud", 70);
+        canvas.transform.SetParent(transform, false);
+        BuildInfo();
+        BuildStatus();
+        BuildMinimap();
+        Banner("委託：" + lv.commission.client + "　→　" + lv.commission.destinationName, new Color(0.3f, 0.8f, 1f));
+    }
+
+    // ───────── 上方資訊 ─────────
+
+    void BuildInfo()
+    {
+        var bg = UiKit.Panel(canvas.transform, "InfoBg", new Color(0f, 0f, 0f, 0.55f));
+        UiKit.Anchor(bg.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -16f), new Vector2(980f, 64f));
+        info = UiKit.Label(bg.rectTransform, "Info", "", 28, FontStyle.Bold, Color.white);
+        UiKit.Stretch(info.rectTransform);
+
+        var bb = UiKit.Panel(canvas.transform, "BannerBg", new Color(0f, 0f, 0f, 0f));
+        UiKit.Anchor(bb.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -110f), new Vector2(1200f, 80f));
+        banner = UiKit.Label(bb.rectTransform, "Banner", "", 44, FontStyle.Bold, Color.white);
+        UiKit.Stretch(banner.rectTransform);
+        banner.gameObject.AddComponent<Outline>().effectColor = new Color(0f, 0f, 0f, 0.8f);
+    }
+
+    public void Banner(string text, Color c)
+    {
+        if (banner == null) return;
+        banner.text = text;
+        banner.color = c;
+        bannerTimer = 3.5f;
+    }
+
+    // ───────── 左下狀態 ─────────
+
+    void BuildStatus()
+    {
+        var m = level.Monitor;
+        int rows = m.riders.Count + m.loads.Count + 1;
+        float h = 40f + rows * 46f + 20f;
+        var bg = UiKit.Panel(canvas.transform, "StatusBg", new Color(0.05f, 0.05f, 0.06f, 0.78f));
+        UiKit.Anchor(bg.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(24f, 24f), new Vector2(430f, h));
+        var title = UiKit.Label(bg.rectTransform, "Title", "乘客與貨物", 24, FontStyle.Bold, new Color(1f, 1f, 1f, 0.8f), TextAnchor.MiddleLeft);
+        UiKit.Anchor(title.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, -8f), new Vector2(400f, 32f));
+
+        float y = -48f;
+        foreach (var r in m.riders) { AddBar(bg.rectTransform, y, r.seat == null); y -= 46f; }
+        foreach (var l in m.loads) { AddBar(bg.rectTransform, y, l.box == null); y -= 46f; }
+
+        // G 力表
+        var gBg = UiKit.Panel(bg.rectTransform, "GBg", new Color(0.2f, 0.2f, 0.2f, 1f));
+        UiKit.Anchor(gBg.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, y - 26f), new Vector2(398f, 12f));
+        gBar = UiKit.Panel(gBg.rectTransform, "G", new Color(0.4f, 0.9f, 0.5f));
+        gBar.rectTransform.anchorMin = Vector2.zero; gBar.rectTransform.anchorMax = new Vector2(0f, 1f);
+        gBar.rectTransform.pivot = new Vector2(0f, 0.5f);
+        gBar.rectTransform.offsetMin = Vector2.zero; gBar.rectTransform.offsetMax = Vector2.zero;
+        gText = UiKit.Label(bg.rectTransform, "GText", "", 20, FontStyle.Normal, Color.white, TextAnchor.MiddleLeft);
+        UiKit.Anchor(gText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, y), new Vector2(400f, 26f));
+    }
+
+    void AddBar(RectTransform parent, float y, bool missing)
+    {
+        var t = UiKit.Label(parent, "Name", "", 20, FontStyle.Normal, missing ? new Color(1f, 0.5f, 0.4f) : Color.white, TextAnchor.MiddleLeft);
+        UiKit.Anchor(t.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, y), new Vector2(400f, 24f));
+        var bbg = UiKit.Panel(parent, "BarBg", new Color(0.2f, 0.2f, 0.2f, 1f));
+        UiKit.Anchor(bbg.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, y - 26f), new Vector2(398f, 12f));
+        var bar = UiKit.Panel(bbg.rectTransform, "Bar", new Color(0.4f, 0.9f, 0.5f));
+        bar.rectTransform.anchorMin = Vector2.zero; bar.rectTransform.anchorMax = Vector2.one;
+        bar.rectTransform.pivot = new Vector2(0f, 0.5f);
+        bar.rectTransform.offsetMin = Vector2.zero; bar.rectTransform.offsetMax = Vector2.zero;
+        bars.Add(bar); barTexts.Add(t);
+    }
+
+    static void SetFill(Image bar, float frac, Color c)
+    {
+        var r = bar.rectTransform;
+        r.anchorMax = new Vector2(Mathf.Clamp01(frac), 1f);
+        r.offsetMax = Vector2.zero;
+        bar.color = c;
+    }
+
+    static Color Level(float pct)
+    {
+        return pct > 60f ? new Color(0.4f, 0.9f, 0.5f) : pct > 30f ? new Color(1f, 0.8f, 0.3f) : new Color(1f, 0.35f, 0.3f);
+    }
+
+    // ───────── 小地圖 ─────────
+
+    void BuildMinimap()
+    {
+        mapRT = new RenderTexture(512, 512, 16);
+        var camGo = new GameObject("MinimapCamera");
+        camGo.transform.SetParent(transform, false);
+        mapCam = camGo.AddComponent<Camera>();
+        mapCam.orthographic = true;
+        mapCam.orthographicSize = MapSize;
+        mapCam.clearFlags = CameraClearFlags.SolidColor;
+        mapCam.backgroundColor = new Color(0.1f, 0.12f, 0.1f);
+        mapCam.targetTexture = mapRT;
+        mapCam.nearClipPlane = 1f;
+        mapCam.farClipPlane = 400f;
+        mapCam.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
+        mapCam.depth = -10;
+
+        var frame = UiKit.Panel(canvas.transform, "MapFrame", new Color(0f, 0f, 0f, 0.8f));
+        UiKit.Anchor(frame.rectTransform, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-24f, 24f), new Vector2(330f, 330f));
+        var rawGo = UiKit.NewUI("Map", frame.rectTransform);
+        var raw = rawGo.gameObject.AddComponent<RawImage>();
+        raw.texture = mapRT;
+        rawGo.anchorMin = Vector2.zero; rawGo.anchorMax = Vector2.one;
+        rawGo.offsetMin = new Vector2(5f, 5f); rawGo.offsetMax = new Vector2(-5f, -5f);
+
+        var a = UiKit.Label(rawGo, "Arrow", "▲", 34, FontStyle.Bold, new Color(1f, 0.25f, 0.2f));
+        arrow = a.rectTransform;
+        UiKit.Anchor(arrow, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(40f, 40f));
+        a.gameObject.AddComponent<Outline>().effectColor = Color.white;
+
+        var n = UiKit.Label(rawGo, "North", "北", 20, FontStyle.Bold, Color.white);
+        UiKit.Anchor(n.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -4f), new Vector2(40f, 26f));
+    }
+
+    void OnDestroy()
+    {
+        if (mapRT != null) { mapRT.Release(); Destroy(mapRT); }
+    }
+
+    // ───────── 每格 ─────────
+
+    void LateUpdate()
+    {
+        if (level == null || level.Monitor == null) return;
+        var m = level.Monitor;
+
+        if (bannerTimer > 0f)
+        {
+            bannerTimer -= Time.deltaTime;
+            var c = banner.color; c.a = Mathf.Clamp01(bannerTimer / 0.6f); banner.color = c;
+        }
+
+        info.text = level.commission.client + "｜" + level.commission.destinationName + "　剩 " + level.DistanceToGoal.ToString("0") + " m" +
+                    "　" + Diagnosis.Clock(level.Elapsed) + " / 目標 " + Diagnosis.Clock(level.TargetTime) +
+                    (level.OffRoute > 15f ? "　<color=#ffb050>（偏離路線）</color>" : "");
+        info.supportRichText = true;
+
+        int k = 0;
+        foreach (var r in m.riders)
+        {
+            string extra = r.seat == null ? "（沒有座位！）" : (!r.covered && m.InRain ? "（淋雨中）" : "");
+            barTexts[k].text = r.spec.name + "　舒適度 " + r.comfort.ToString("0") + "%　耐受 " + r.spec.comfortG.ToString("0.00") + " G" + extra;
+            SetFill(bars[k], r.comfort / 100f, Level(r.comfort));
+            k++;
+        }
+        foreach (var l in m.loads)
+        {
+            string extra = l.box == null ? "（沒有載物籃！）" : (l.spec.fearsWater && !l.covered && m.InRain ? "（受潮中）" : "") + (l.secured ? "" : "　無固定網");
+            barTexts[k].text = l.spec.name + "　完整度 " + l.integrity.ToString("0") + "%" + extra;
+            SetFill(bars[k], l.integrity / 100f, Level(l.integrity));
+            k++;
+        }
+
+        float limit = 1f;
+        foreach (var r in m.riders) limit = Mathf.Min(limit, r.spec.comfortG);
+        gText.text = "車內 G 力 " + m.PassengerG.ToString("0.00") + " G（水平 " + m.HorizontalG.ToString("0.00") + "、顛簸 " +
+                     (m.VerticalG * level.Profile.GScale).ToString("0.00") + "）";
+        SetFill(gBar, m.PassengerG / 1f, m.PassengerG < limit ? new Color(0.4f, 0.9f, 0.5f) : m.PassengerG < limit * 2f ? new Color(1f, 0.8f, 0.3f) : new Color(1f, 0.35f, 0.3f));
+
+        // 小地圖跟著車
+        Transform body = level.Car != null ? level.Car.VehicleTransform : null;
+        if (body != null && mapCam != null)
+        {
+            mapCam.transform.position = new Vector3(body.position.x, body.position.y + 150f, body.position.z);
+            Vector3 f = body.forward; f.y = 0f;
+            float heading = Mathf.Atan2(f.x, f.z) * Mathf.Rad2Deg;
+            arrow.localEulerAngles = new Vector3(0f, 0f, -heading);
+        }
+    }
+
+    // ───────── 結算 ─────────
+
+    public void ShowResult()
+    {
+        if (resultPanel != null) return;
+        var dim = UiKit.Panel(canvas.transform, "ResultDim", new Color(0f, 0f, 0f, 0.55f));
+        UiKit.Stretch(dim.rectTransform);
+        resultPanel = dim.gameObject;
+
+        var p = UiKit.Panel(dim.rectTransform, "Result", new Color(0.95f, 0.94f, 0.90f, 0.98f));
+        UiKit.Anchor(p.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1100f, 860f));
+        var pr = p.rectTransform;
+        Color ink = new Color(0.15f, 0.15f, 0.15f);
+
+        string head = level.Success ? "任務成功　" + level.commission.client : "任務失敗　" + level.commission.client;
+        var t = UiKit.Label(pr, "Head", head, 48, FontStyle.Bold, level.Success ? new Color(0.1f, 0.5f, 0.25f) : new Color(0.75f, 0.2f, 0.15f));
+        UiKit.Anchor(t.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -24f), new Vector2(1000f, 64f));
+
+        string stars = level.Success ? new string('★', level.Stars) + new string('☆', 3 - level.Stars) : "差評";
+        string sub = stars + "　符合度 " + Mathf.RoundToInt(level.Spec.matchPercent) + "%　+" + level.PointsGained + " 點" + (level.Bonus > 0 ? "（含 bonus " + level.Bonus + "）" : "") +
+                     "　　點數 " + PlayerProgress.Points + "　口碑 " + PlayerProgress.Reputation;
+        var s = UiKit.Label(pr, "Sub", sub, 30, FontStyle.Bold, new Color(0.85f, 0.55f, 0.05f));
+        UiKit.Anchor(s.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -92f), new Vector2(1000f, 44f));
+
+        var title = UiKit.Label(pr, "DiagTitle", level.Success ? "行程報告" : "物理痛點診斷書", 28, FontStyle.Bold, ink, TextAnchor.MiddleLeft);
+        UiKit.Anchor(title.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(40f, -146f), new Vector2(600f, 40f));
+        var body = UiKit.Label(pr, "Diag", string.Join("\n", level.Report), 23, FontStyle.Normal, ink, TextAnchor.UpperLeft);
+        UiKit.Anchor(body.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(40f, -192f), new Vector2(1020f, 520f));
+        body.lineSpacing = 1.05f;
+
+        // 現在買得起的零件
+        var afford = new List<string>();
+        foreach (var d in PartCatalog.All)
+            if (!PlayerProgress.IsUnlocked(d) && d.unlockCost <= PlayerProgress.Points) afford.Add(d.displayName + "（" + d.unlockCost + " 點）");
+        if (afford.Count > 0)
+        {
+            var u = UiKit.Label(pr, "Unlock", "可以解鎖新零件：" + string.Join("、", afford) + "　→ 回車庫在零件清單點一下解鎖", 22, FontStyle.Bold, new Color(0.1f, 0.45f, 0.7f), TextAnchor.MiddleLeft);
+            UiKit.Anchor(u.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(40f, 112f), new Vector2(1020f, 34f));
+        }
+
+        AddButton(pr, "回車庫調整", new Vector2(-350f, 40f), new Color(0.2f, 0.35f, 0.6f), () => TestDriveSession.BackToFactory(false));
+        AddButton(pr, "再跑一次", new Vector2(0f, 40f), new Color(0.35f, 0.35f, 0.38f), () => TestDriveSession.GoToCity(TestDriveSession.Blueprint, TestDriveSession.NpcDrive));
+        AddButton(pr, "下一位委託人", new Vector2(350f, 40f), new Color(0.13f, 0.45f, 0.26f), () => TestDriveSession.BackToFactory(true));
+    }
+
+    void AddButton(RectTransform parent, string label, Vector2 pos, Color c, UnityEngine.Events.UnityAction onClick)
+    {
+        var b = UiKit.Button(parent, "Btn_" + label, label, 30, c);
+        UiKit.Anchor((RectTransform)b.transform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), pos, new Vector2(300f, 64f));
+        b.onClick.AddListener(onClick);
+    }
+}

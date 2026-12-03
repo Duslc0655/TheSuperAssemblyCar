@@ -20,7 +20,7 @@ public class FactoryMenu : MonoBehaviour
     readonly Color activeColor = new Color(0.80f, 0.20f, 0.18f, 1f);
 
     const string AssemblyGuide =
-        "組裝｜左鍵放零件（紅框外不能放）　右鍵刪除　1–7 換零件　中鍵拖曳旋轉視角\n" +
+        "組裝｜左鍵放零件（紅框外不能放）　右鍵刪除　1–0 換零件　中鍵拖曳旋轉視角\n" +
         "試駕｜T 開始／結束　WASD 駕駛　Shift 煞車　Space 手煞車\n" +
         "實測｜右邊選駕駛模式，按「出發實測」開到城市";
 
@@ -32,7 +32,9 @@ public class FactoryMenu : MonoBehaviour
     Text detailTitle, detailBody;
     GameObject reqBox;
     Text reqText;
-    CustomerOrder viewing;
+    Commission viewing;
+    Text gridInfo;
+    Button startBtn;
     float flashUntil;
     GameObject ordersPanel;
     Text hint;
@@ -69,7 +71,12 @@ public class FactoryMenu : MonoBehaviour
         UiKit.EnsureEventSystem();
         Build();
         // 從城市實測回來就直接回到組裝
-        SetMode(TestDriveSession.ReturningToFactory ? Mode.Assembly : Mode.None);
+        // 接著上次的委託（尺寸紅框、檢查表跟著它）
+        var cm = TestDriveSession.CurrentCommission;
+        if (cm != null) OrderBook.Current = cm.Order;
+        else if (CommissionBook.All.Count > 0) OrderBook.Current = CommissionBook.All[0].Order;
+        SetMode(TestDriveSession.OpenOrders ? Mode.Orders : TestDriveSession.ReturningToFactory ? Mode.Assembly : Mode.None);
+        TestDriveSession.OpenOrders = false;
         RefreshDrive();
     }
 
@@ -122,7 +129,7 @@ public class FactoryMenu : MonoBehaviour
 
         // 顧客訂單面板：格子（NPC 名字）→ 點開是訂單詳情
         var op = UiKit.Panel(canvas.transform, "OrdersPanel", new Color(0.95f, 0.94f, 0.90f, 0.97f));
-        UiKit.Anchor(op.rectTransform, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-400f, 0f), new Vector2(620f, 640f));
+        UiKit.Anchor(op.rectTransform, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-400f, 0f), new Vector2(880f, 720f));
         ordersPanel = op.gameObject;
         BuildOrderGrid(op.rectTransform);
         BuildOrderDetail(op.rectTransform);
@@ -180,7 +187,9 @@ public class FactoryMenu : MonoBehaviour
         flashUntil = Time.unscaledTime + 3f;
     }
 
-    // ───────── 顧客訂單 ─────────
+    // ───────── 顧客訂單（委託） ─────────
+    // 格子 = 委託人（口碑不夠的還接不到）→ 點開看詳情：組裝規格（車型、主體上限、必須／希望性能）
+    // ＋實測內容（乘客、貨物、路況、目的地）→「開始組裝」接下委託。
 
     void BuildOrderGrid(RectTransform parent)
     {
@@ -189,28 +198,58 @@ public class FactoryMenu : MonoBehaviour
         UiKit.Stretch((RectTransform)gridView.transform);
 
         var header = UiKit.Label(gridView.transform, "Header", "顧客訂單", 44, FontStyle.Bold, dark);
-        UiKit.Anchor(header.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -28f), new Vector2(560f, 64f));
+        UiKit.Anchor(header.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -24f), new Vector2(800f, 60f));
+        gridInfo = UiKit.Label(gridView.transform, "Info", "", 22, FontStyle.Normal, new Color(0.35f, 0.35f, 0.35f));
+        UiKit.Anchor(gridInfo.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -84f), new Vector2(800f, 30f));
 
         const int cols = 3;
-        const float w = 170f, h = 150f, gap = 20f;
+        const float w = 230f, h = 150f, gap = 20f;
         float left = -(cols * w + (cols - 1) * gap) * 0.5f;
-        int n = OrderBook.Orders.Length;
-        tileBtns = new Button[n];
-        for (int i = 0; i < n; i++)
+        var list = CommissionBook.All;
+        tileBtns = new Button[list.Count];
+        for (int i = 0; i < list.Count; i++)
         {
-            var o = OrderBook.Orders[i];
             int r = i / cols, c = i % cols;
-            var b = UiKit.Button(gridView.transform, "Npc" + i,
-                "<size=34>" + o.customer + "</size>\n<size=22>" + VehicleClasses.Name(o.vehicleClass) + "</size>", 30, itemColor);
+            var b = UiKit.Button(gridView.transform, "Npc" + i, "", 30, itemColor);
             UiKit.Anchor((RectTransform)b.transform, new Vector2(0.5f, 1f), new Vector2(0f, 1f),
-                new Vector2(left + c * (w + gap), -115f - r * (h + gap)), new Vector2(w, h));
-            var order = o;
-            b.onClick.AddListener(() => ShowDetail(order));
+                new Vector2(left + c * (w + gap), -130f - r * (h + gap)), new Vector2(w, h));
+            b.GetComponentInChildren<Text>().supportRichText = true;
+            var cm = list[i];
+            b.onClick.AddListener(() => ShowDetail(cm));
             tileBtns[i] = b;
         }
 
+        // 測試用
+        var test = UiKit.Button(gridView.transform, "TestUnlock", "", 18, new Color(0.45f, 0.45f, 0.48f, 1f));
+        UiKit.Anchor((RectTransform)test.transform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(30f, 26f), new Vector2(260f, 46f));
+        test.onClick.AddListener(() => { PlayerProgress.UnlockAllCommissions = !PlayerProgress.UnlockAllCommissions; RefreshTiles(); });
+        var reset = UiKit.Button(gridView.transform, "Reset", "重置進度", 18, new Color(0.55f, 0.3f, 0.3f, 1f));
+        UiKit.Anchor((RectTransform)reset.transform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(305f, 26f), new Vector2(150f, 46f));
+        reset.onClick.AddListener(() => { PlayerProgress.ResetAll(); RefreshTiles(); });
+
         var note = UiKit.Label(gridView.transform, "Note", "點顧客看訂單詳情", 22, FontStyle.Normal, new Color(0.4f, 0.4f, 0.4f));
-        UiKit.Anchor(note.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 26f), new Vector2(560f, 40f));
+        UiKit.Anchor(note.rectTransform, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-30f, 30f), new Vector2(300f, 40f));
+    }
+
+    void RefreshTiles()
+    {
+        if (tileBtns == null) return;
+        gridInfo.text = "點數 " + PlayerProgress.Points + "　口碑 " + PlayerProgress.Reputation + "（好評越多，客源越多）";
+        var list = CommissionBook.All;
+        for (int i = 0; i < tileBtns.Length; i++)
+        {
+            var c = list[i];
+            bool ok = PlayerProgress.IsAvailable(c);
+            int stars = PlayerProgress.BestStars(c.id);
+            string sub = !ok ? "口碑 " + c.requiredReputation + " 解鎖"
+                       : stars > 0 ? new string('★', stars) + new string('☆', 3 - stars)
+                       : VehicleClasses.Name(c.vehicleClass);
+            tileBtns[i].GetComponentInChildren<Text>().text = "<size=32>" + c.client + "</size>\n<size=22>" + sub + "</size>";
+            bool current = TestDriveSession.CommissionId == c.id;
+            UiKit.SetButtonColor(tileBtns[i], current ? activeColor : ok ? itemColor : new Color(0.5f, 0.5f, 0.52f, 1f));
+        }
+        var tt = gridView.transform.Find("TestUnlock").GetComponentInChildren<Text>();
+        tt.text = PlayerProgress.UnlockAllCommissions ? "測試：全部委託已開放" : "測試：開放全部委託";
     }
 
     void BuildOrderDetail(RectTransform parent)
@@ -219,24 +258,25 @@ public class FactoryMenu : MonoBehaviour
         detailView = UiKit.NewUI("Detail", parent).gameObject;
         UiKit.Stretch((RectTransform)detailView.transform);
 
-        detailTitle = UiKit.Label(detailView.transform, "Title", "", 44, FontStyle.Bold, dark);
-        UiKit.Anchor(detailTitle.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -28f), new Vector2(560f, 64f));
+        detailTitle = UiKit.Label(detailView.transform, "Title", "", 40, FontStyle.Bold, dark);
+        UiKit.Anchor(detailTitle.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -22f), new Vector2(800f, 56f));
 
         var card = UiKit.Panel(detailView.transform, "Card", new Color(1f, 1f, 1f, 0.9f));
-        UiKit.Anchor(card.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -100f), new Vector2(560f, 415f));
-        detailBody = UiKit.Label(card.rectTransform, "Body", "", 22, FontStyle.Normal, new Color(0.2f, 0.2f, 0.2f), TextAnchor.UpperLeft);
+        UiKit.Anchor(card.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -86f), new Vector2(820f, 540f));
+        detailBody = UiKit.Label(card.rectTransform, "Body", "", 19, FontStyle.Normal, new Color(0.2f, 0.2f, 0.2f), TextAnchor.UpperLeft);
+        detailBody.supportRichText = true;
         detailBody.rectTransform.anchorMin = Vector2.zero;
         detailBody.rectTransform.anchorMax = Vector2.one;
-        detailBody.rectTransform.offsetMin = new Vector2(24f, 16f);
-        detailBody.rectTransform.offsetMax = new Vector2(-24f, -18f);
+        detailBody.rectTransform.offsetMin = new Vector2(22f, 14f);
+        detailBody.rectTransform.offsetMax = new Vector2(-22f, -14f);
 
         var back = UiKit.Button(detailView.transform, "Back", "返回", 30, new Color(0.45f, 0.45f, 0.47f, 1f));
-        UiKit.Anchor((RectTransform)back.transform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(30f, 30f), new Vector2(200f, 80f));
+        UiKit.Anchor((RectTransform)back.transform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(30f, 26f), new Vector2(200f, 76f));
         back.onClick.AddListener(ShowGrid);
 
-        var start = UiKit.Button(detailView.transform, "Start", "開始組裝", 32, new Color(0.13f, 0.45f, 0.26f, 1f));
-        UiKit.Anchor((RectTransform)start.transform, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-30f, 30f), new Vector2(330f, 80f));
-        start.onClick.AddListener(StartAssembly);
+        startBtn = UiKit.Button(detailView.transform, "Start", "開始組裝", 32, new Color(0.13f, 0.45f, 0.26f, 1f));
+        UiKit.Anchor((RectTransform)startBtn.transform, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-30f, 26f), new Vector2(360f, 76f));
+        startBtn.onClick.AddListener(StartAssembly);
     }
 
     void ShowGrid()
@@ -244,26 +284,28 @@ public class FactoryMenu : MonoBehaviour
         viewing = null;
         gridView.SetActive(true);
         detailView.SetActive(false);
+        RefreshTiles();
     }
 
-    void ShowDetail(CustomerOrder o)
+    void ShowDetail(Commission c)
     {
-        viewing = o;
+        viewing = c;
         gridView.SetActive(false);
         detailView.SetActive(true);
-        detailTitle.text = o.customer;
-        var l = VehicleClasses.Limit(o.vehicleClass);
-        detailBody.text =
-            o.request + "\n\n" +
-            "<b>車型</b>　" + VehicleClasses.Name(o.vehicleClass) +
-            "　寬 " + l.width + "、高 " + l.height + "、長 " + l.length + " 格\n" +
-            OrderText.Requirements(o) + "\n\n" +
-            "<color=#888888>沒達到「必須」會是差評；「希望」照權重算需求符合度。路線之後加入。</color>";
+        detailTitle.text = c.client;
+        detailBody.text = c.Briefing() +
+            "\n<color=#888888>沒達到「必須」是差評；「希望」算需求符合度。星數＝抵達＋符合度 ≥ 70%＋舒適與貨物 ≥ 60%。</color>";
+        bool ok = PlayerProgress.IsAvailable(c);
+        startBtn.interactable = ok;
+        startBtn.GetComponentInChildren<Text>().text = !ok ? "口碑不夠（需要 " + c.requiredReputation + "）"
+            : TestDriveSession.CommissionId == c.id ? "繼續組裝" : "開始組裝";
     }
 
     void StartAssembly()
     {
-        if (viewing != null) OrderBook.Current = viewing;
+        if (viewing == null || !PlayerProgress.IsAvailable(viewing)) return;
+        TestDriveSession.CommissionId = viewing.id;
+        OrderBook.Current = viewing.Order;
         SetMode(Mode.Assembly);
     }
 

@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 public static class PartFactory
 {
@@ -13,7 +13,9 @@ public static class PartFactory
         GameObject visual = GameObject.CreatePrimitive(def.shape);
         Object.Destroy(visual.GetComponent<Collider>());
         visual.transform.SetParent(root.transform, false);
-        visual.transform.localScale = def.scale * cellSize;
+        Vector3 sc = def.scale * cellSize;
+        if (def.IsWheel) { sc.x *= def.WheelRadiusMul; sc.z *= def.WheelRadiusMul; }
+        visual.transform.localScale = sc;
         visual.transform.localEulerAngles = def.euler;
         visual.GetComponent<Renderer>().material.color = def.color;
         return root;

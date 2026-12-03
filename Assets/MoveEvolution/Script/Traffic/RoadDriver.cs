@@ -23,7 +23,10 @@ public class RoadDriver : MonoBehaviour
     public Profile profile;
     public float speedFactor = 1f;          // 個性：1 = 開到速限，0.8 = 開得比較慢
     public float speedLimitKmh = 45f;
+    [Tooltip("關卡給的暫時速限（施工、學區、快到終點），<= 0 表示沒有")]
+    public float externalLimitKmh = 0f;
     public float maxLateralAccel = 3f;      // 過彎容許的側向加速度
+    public float comfortDecel = 2f;         // 只是要降到速限時，最多用這麼大的減速（m/s^2），不要急煞
     public float timeHeadway = 1.4f;        // 跟車時距（秒）
     public float minGap = 2.5f;             // 停車時與前車距離（公尺）
     public float senseInterval = 0.1f;
@@ -116,7 +119,9 @@ public class RoadDriver : MonoBehaviour
         if (fwd.sqrMagnitude < 1e-4f) return;
         fwd.Normalize();
         float v = ForwardSpeed(body);
-        float topMs = Mathf.Max(1f, Mathf.Min(profile.maxSpeedKmh, speedLimitKmh) / 3.6f * speedFactor);
+        float limit = Mathf.Min(profile.maxSpeedKmh, speedLimitKmh);
+        if (externalLimitKmh > 0f) limit = Mathf.Min(limit, externalLimitKmh);
+        float topMs = Mathf.Max(0.5f, limit / 3.6f * speedFactor);
 
         // 1) 目標點（前視距離隨速度變大）
         float ld = Mathf.Max(4f, v * 0.9f + 3f);
@@ -140,7 +145,7 @@ public class RoadDriver : MonoBehaviour
         float kappaNow = 2f * Mathf.Abs(Mathf.Sin(alpha)) / dist;
         float v0 = Mathf.Min(topMs, Mathf.Sqrt(maxLateralAccel / Mathf.Max(kappaNow, 1e-3f)));
         v0 = Mathf.Min(v0, CurveLimitAhead(pos, v));
-        v0 = Mathf.Max(2f, v0);
+        v0 = Mathf.Max(Mathf.Min(2f, topMs), v0);
 
         // 4) 感測前方的車
         senseTimer -= dt;
@@ -162,7 +167,7 @@ public class RoadDriver : MonoBehaviour
             float sStar = minGap + Mathf.Max(0f, v * timeHeadway + v * dv / (2f * Mathf.Sqrt(aMax * b)));
             inter = Mathf.Pow(sStar / Mathf.Max(g, 0.1f), 2f);
         }
-        float acc = aMax * (free - inter);
+        float acc = Mathf.Max(aMax * free, -comfortDecel) - aMax * inter;
 
         float throttle = acc > 0f ? Mathf.Clamp01(acc / aMax) : 0f;
         float brake = acc < 0f ? Mathf.Clamp01(-acc / profile.brake) : 0f;

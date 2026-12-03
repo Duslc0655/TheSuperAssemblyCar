@@ -222,7 +222,7 @@ public class LevelHud : MonoBehaviour
         UiKit.Anchor(t.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -24f), new Vector2(1000f, 64f));
 
         string stars = level.Success ? new string('★', level.Stars) + new string('☆', 3 - level.Stars) : "差評";
-        string sub = stars + "　　+" + level.PointsGained + " 點" + (level.Bonus > 0 ? "（含 bonus " + level.Bonus + "）" : "") +
+        string sub = stars + "　符合度 " + Mathf.RoundToInt(level.Spec.matchPercent) + "%　+" + level.PointsGained + " 點" + (level.Bonus > 0 ? "（含 bonus " + level.Bonus + "）" : "") +
                      "　　點數 " + PlayerProgress.Points + "　口碑 " + PlayerProgress.Reputation;
         var s = UiKit.Label(pr, "Sub", sub, 30, FontStyle.Bold, new Color(0.85f, 0.55f, 0.05f));
         UiKit.Anchor(s.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -92f), new Vector2(1000f, 44f));

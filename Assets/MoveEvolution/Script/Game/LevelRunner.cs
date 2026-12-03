@@ -45,6 +45,8 @@ public class LevelRunner : MonoBehaviour
     public VehicleProfile Profile;          // 含貨物的影響
     public readonly List<Hazard> hazards = new List<Hazard>();
     public TripMonitor Monitor { get; private set; }
+    public float CellSize { get; private set; } = 1f;
+    public OrderCheck Spec { get; private set; }           // 組裝規格的檢查（需求符合度、必須條件）
     public LevelHud Hud { get; private set; }
 
     int lastIdx;
@@ -64,16 +66,20 @@ public class LevelRunner : MonoBehaviour
         finishRadius = Mathf.Clamp(net.Node(goalNode).r + 4f, 8f, 22f);
     }
 
-    void Start()
+    System.Collections.IEnumerator Start()
     {
-        if (net == null || Car == null || Car.VehicleTransform == null) { enabled = false; return; }
+        // 先等出車廠過場播完（車子停在大門口）才規劃路線、開始計時
+        while (drive != null && drive.InCutscene) yield return null;
+        yield return new WaitForFixedUpdate();
+        if (net == null || Car == null || Car.VehicleTransform == null) { enabled = false; yield break; }
         PlanRoute();
         TargetTime = TotalLength / 4.5f + 20f;   // 平均 4.5 m/s（約 16 km/h，含路口等待）＋ 20 秒
 
-        Profile = VehicleProfile.From(TestDriveSession.Blueprint);
+        CellSize = drive != null ? drive.CellSize : 1f;
+        Profile = VehicleProfile.From(TestDriveSession.Blueprint, CellSize);
         foreach (var cg in commission.cargo)
         {
-            Profile.windArea += cg.size.y * cg.size.z;   // 高的貨物也會吃風
+            Profile.windArea += cg.size.y * cg.size.z * CellSize * CellSize;   // 高的貨物也會吃風
             Profile.mass += cg.mass;
         }
 
@@ -286,12 +292,17 @@ public class LevelRunner : MonoBehaviour
         if (Car != null) Car.SetInput(0f, 0f, 1f, true);
 
         float progress = TotalLength > 0f ? ProgressS / TotalLength : 0f;
+        Spec = OrderCheck.Evaluate(commission.Order, TestDriveSession.Blueprint);
         if (success)
         {
+            // 星數 = 抵達 ＋ 組裝規格（需求符合度 ≥ 70%）＋ 實測表現（舒適度、貨物都 ≥ 60%）
             Stars = 1;
+            if (Spec.matchPercent >= 70f) Stars++;
             if (Monitor.MinComfort >= 60f && Monitor.MinIntegrity >= 60f) Stars++;
-            if (Elapsed <= TargetTime) Stars++;
+            // 必須條件沒達到：送到了也是差評
+            if (!Spec.allMustOk) Stars = 1;
             Bonus = 0;
+            if (Elapsed <= TargetTime) Bonus += 5;
             if (Monitor.MinComfort >= 90f) Bonus += 5;
             if (Monitor.MinIntegrity >= 99.5f) Bonus += 5;
         }

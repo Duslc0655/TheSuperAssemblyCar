@@ -29,6 +29,13 @@ public class GridBuilder : MonoBehaviour
 
     const float BtnH = 28f, Gap = 3f, PanelW = 240f;
 
+    // 給車廠的尺寸紅框、訂單檢查表用（SizeLimitFrame、FactoryMenu）
+    public IEnumerable<KeyValuePair<Vector3Int, GameObject>> Blocks => blocks;
+    public GameObject Ghost => ghost;
+    public bool IsTestDriving => testDriving;
+    /// <summary>放零件前的檢查（尺寸紅框、主體上限）：回傳 null 表示可以放，否則回傳原因。</summary>
+    public System.Func<Vector3Int, PartDef, string> placeCheck;
+
     void Start()
     {
         cam = Camera.main;
@@ -156,7 +163,10 @@ public class GridBuilder : MonoBehaviour
         if (mouse.leftButton.wasPressedThisFrame)
         {
             PartDef def = PartCatalog.All[selected];
-            if (!PlayerProgress.IsUnlocked(def))
+            string blocked = placeCheck != null ? placeCheck(cell, def) : null;
+            if (blocked != null)
+                hint = blocked;
+            else if (!PlayerProgress.IsUnlocked(def))
                 hint = def.displayName + " 還沒解鎖（" + def.unlockCost + " 點）";
             else if (def.maxPerCar > 0 && CountOf(def.type) >= def.maxPerCar)
                 hint = def.displayName + " 一台車最多 " + def.maxPerCar + " 個";
@@ -314,7 +324,7 @@ public class GridBuilder : MonoBehaviour
     {
         var list = new List<KeyValuePair<Vector3Int, PartDef>>();
         foreach (var kv in blocks) list.Add(new KeyValuePair<Vector3Int, PartDef>(kv.Key, kv.Value.GetComponent<BlockInfo>().def));
-        return VehicleProfile.From(list);
+        return VehicleProfile.From(list, VehicleProfile.CityCellSize);   // 顯示開到城市後的實際尺寸
     }
 
     // ───────────────────────── 介面 ─────────────────────────
@@ -369,7 +379,7 @@ public class GridBuilder : MonoBehaviour
         GUI.Label(new Rect(x, y, w, 20), "負荷 " + st.load.ToString("0.#") + " / " + st.loadCapacity.ToString("0.#") + (st.Overloaded ? "（超載）" : ""), st.Overloaded ? warn : lbl); y += 24f;
 
         // 物理參數（取捨）
-        GUI.Label(new Rect(x, y, w, 20), "物理參數", head); y += 22f;
+        GUI.Label(new Rect(x, y, w, 20), "物理參數（城市裡的實際尺寸）", head); y += 22f;
         if (prof.wheels > 0)
         {
             var tipStyle = prof.TipRatio < 1.5f ? warn : lbl;
@@ -377,7 +387,7 @@ public class GridBuilder : MonoBehaviour
             GUI.Label(new Rect(x, y, w, 20), "側翻穩定比 " + prof.TipRatio.ToString("0.0") + (prof.TipRatio < 1.5f ? "（容易翻！）" : ""), tipStyle); y += 20f;
         }
         else { GUI.Label(new Rect(x, y, w, 20), "還沒有輪胎", warn); y += 20f; }
-        GUI.Label(new Rect(x, y, w, 20), "受風面積 " + prof.windArea.ToString("0.0") + " m²（中心高 " + prof.windCenterHeight.ToString("0.0") + " m）", prof.windArea > 12f ? warn : lbl); y += 20f;
+        GUI.Label(new Rect(x, y, w, 20), "受風面積 " + prof.windArea.ToString("0.0") + " m²（中心高 " + prof.windCenterHeight.ToString("0.0") + " m）", prof.windArea > 3f ? warn : lbl); y += 20f;
         GUI.Label(new Rect(x, y, w, 20), "避震 " + Mathf.RoundToInt(prof.suspension) + "　顛簸傳進車內 " + Mathf.RoundToInt(prof.GScale * 100f) + "%", lbl); y += 20f;
         GUI.Label(new Rect(x, y, w, 20), "遮雨：座位 " + prof.coveredSeats + "/" + prof.seats + "　貨物 " + prof.coveredCargo + "/" + prof.cargoSlots, lbl); y += 20f;
         GUI.Label(new Rect(x, y, w, 20), "固定網：貨物 " + prof.securedCargo + "/" + prof.cargoSlots, lbl); y += 24f;

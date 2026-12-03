@@ -8,10 +8,13 @@ using UnityEngine;
 ///   避震值：顛簸時傳到乘客/貨物的 G 力會乘上 GScale
 ///   遮雨：座位和載物籃上方有沒有東西擋
 ///   固定網：載物籃旁邊有沒有固定網
-/// 一格 = 1 公尺。
+/// 車廠裡一格 = 1 公尺；開到城市時車子會縮小（CityCellSize），長度、面積都照比例換算。
 /// </summary>
 public struct VehicleProfile
 {
+    // 城市裡一格多大（公尺）。隊友把城市裡的車縮小一半，避免 5 格寬的車佔兩條車道。
+    public const float CityCellSize = 0.5f;
+
     public float mass;
     public float comHeight;        // 重心離地高度 (m)
     public float trackWidth;       // 左右輪距 (m)
@@ -31,7 +34,7 @@ public struct VehicleProfile
     public float SeatCoverage => seats > 0 ? coveredSeats / (float)seats : 1f;
     public float CargoCoverage => cargoSlots > 0 ? coveredCargo / (float)cargoSlots : 1f;
 
-    public static VehicleProfile From(CarBlueprint bp)
+    public static VehicleProfile From(CarBlueprint bp, float cell = 1f)
     {
         var list = new List<KeyValuePair<Vector3Int, PartDef>>();
         if (bp != null)
@@ -40,10 +43,10 @@ public struct VehicleProfile
                 var d = CarLibrary.FindPart(b.part);
                 if (d != null) list.Add(new KeyValuePair<Vector3Int, PartDef>(new Vector3Int(b.x, b.y, b.z), d));
             }
-        return From(list);
+        return From(list, cell);
     }
 
-    public static VehicleProfile From(List<KeyValuePair<Vector3Int, PartDef>> parts)
+    public static VehicleProfile From(List<KeyValuePair<Vector3Int, PartDef>> parts, float cell = 1f)
     {
         var p = new VehicleProfile();
         if (parts.Count == 0) return p;
@@ -109,6 +112,10 @@ public struct VehicleProfile
         p.windArea = silhouette.Count + sailArea + wheelArea;
         p.windCenterHeight = p.windArea > 0f ? (windMoment + wheelArea * 0.5f) / p.windArea : 0f;
         p.clearance = lowestBody == float.MaxValue ? 0f : Mathf.Max(0f, lowestBody);
+
+        // 換算成實際尺寸（長度 × cell，面積 × cell²）；重量不變
+        p.comHeight *= cell; p.trackWidth *= cell; p.windCenterHeight *= cell; p.clearance *= cell;
+        p.windArea *= cell * cell;
         return p;
     }
 

@@ -7,12 +7,17 @@ using UnityEngine.UI;
 ///   N   切換 玩家親駕 / NPC 自動
 ///   R   車翻了或卡住時，放回最近的車道
 ///   Esc 回車廠（車子的配置會帶回去）
+/// 剛到城市時先播出車廠的過場（FactoryExitCutscene），Esc 跳過。
 /// 由 CityBootstrap 自動加上。
 /// </summary>
 public class CityTestDrive : MonoBehaviour
 {
     public string spawnNear = "Factory_Parking";
-    public float cameraDistance = 11f;
+    public float cameraDistance = 7f;     // 車子在城市縮小了，鏡頭也拉近
+    [Tooltip("開到城市時一格多大（公尺）。車廠是 1 格 = 1 m，5 格寬的車會佔兩條車道，所以城市裡縮小。")]
+    public float cityCellSize = VehicleProfile.CityCellSize;
+    [Tooltip("到城市時先播「從車廠開到馬路上」的過場")]
+    public bool playExitCutscene = true;
 
     VehicleDriver car;
     PlayerVehicleInput playerInput;
@@ -25,8 +30,11 @@ public class CityTestDrive : MonoBehaviour
     Canvas canvas;
     Text modeText, statusText;
     Button modeBtn;
+    FactoryExitCutscene cutscene;
 
     public Transform CarTransform => car != null ? car.VehicleTransform : null;
+    public float CellSize => cityCellSize;
+    public bool InCutscene => cutscene != null && cutscene.Playing;
     public VehicleDriver Car => car;
     public RoadDriver AI => ai;
 
@@ -59,12 +67,36 @@ public class CityTestDrive : MonoBehaviour
         SetupCamera();
         BuildUI();
         ApplyMode();
+
+        // 出車廠過場：播完才把車交給玩家／NPC
+        if (playExitCutscene && car != null)
+        {
+            cutscene = gameObject.AddComponent<FactoryExitCutscene>();
+            if (cutscene.Play(car.transform, pos, rot, cityCellSize, car.wheelScale, OnCutsceneDone))
+            {
+                if (orbit != null) orbit.enabled = false;
+                if (canvas != null) canvas.enabled = false;
+                if (playerInput != null) playerInput.enabled = false;
+                if (ai != null) ai.enabled = false;
+            }
+        }
+    }
+
+    void OnCutsceneDone()
+    {
+        SetupCamera();
+        if (orbit != null) orbit.enabled = true;
+        if (canvas != null) canvas.enabled = true;
+        ApplyMode();
     }
 
     // ───────── 生成 ─────────
 
     void FindSpawn(out Vector3 pos, out Quaternion rot)
     {
+        // 出生在車廠東側大門口（也是出車過場的終點）
+        if (FactoryExitCutscene.TryGetEnd(out pos, out rot)) return;
+
         Vector3 near = Vector3.zero;
         foreach (var r in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
             if (r.name == spawnNear) { near = r.bounds.center; break; }
@@ -91,8 +123,10 @@ public class CityTestDrive : MonoBehaviour
     void SpawnCar(Vector3 pos, Quaternion rot)
     {
         if (car != null) Destroy(car.gameObject);
-        car = VehicleFactory.Spawn(TestDriveSession.Blueprint, pos, rot, true);
+        car = VehicleFactory.Spawn(TestDriveSession.Blueprint, pos, rot, true, cityCellSize);
         if (car == null) { Debug.LogWarning("[CityTestDrive] 車子生成失敗：" + TestDriveSession.Blueprint?.name); return; }
+        // 輪胎變小、同樣轉速會變慢，把輪胎最高轉速放大回來，讓極速和在車廠試駕時差不多
+        if (cityCellSize > 0.01f) car.topSpeed /= cityCellSize;
         car.showHud = true;
         playerInput = car.GetComponent<PlayerVehicleInput>();
         ai = car.gameObject.AddComponent<RoadDriver>();
@@ -164,6 +198,14 @@ public class CityTestDrive : MonoBehaviour
 
     void Update()
     {
+        // 過場中：Esc 跳過，其他按鍵不理
+        if (cutscene != null && cutscene.Playing)
+        {
+            var k = Keyboard.current;
+            if (k != null && k.escapeKey.wasPressedThisFrame) cutscene.Skip();
+            return;
+        }
+
         if (traffic == null) traffic = FindFirstObjectByType<CityTraffic>();
         if (traffic != null) traffic.keepClearOf = CarTransform;
         if (orbit != null) orbit.followTarget = CarTransform;   // 方塊車撞斷時主車體會換

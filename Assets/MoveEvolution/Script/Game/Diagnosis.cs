@@ -12,6 +12,16 @@ public static class Diagnosis
         int susp = Mathf.RoundToInt(p.suspension);
         string gsText = Mathf.RoundToInt(p.GScale * 100f) + "%";
 
+        // 組裝規格（需求符合度、必須條件）
+        var spec = lv.Spec;
+        var o = lv.commission.Order;
+        var mustText = new List<string>();
+        if (o.musts != null)
+            for (int i = 0; i < o.musts.Length; i++)
+                mustText.Add(OrderText.Name(o.musts[i].stat) + " " + spec.stats[o.musts[i].stat].ToString("0.#") + "/≥" + o.musts[i].value.ToString("0.#") + (spec.mustOk[i] ? " ○" : " ×"));
+        lines.Add("【組裝規格】需求符合度 " + Mathf.RoundToInt(spec.matchPercent) + "%" + (mustText.Count > 0 ? "；必須：" + string.Join("、", mustText) : "") +
+                  (spec.allMustOk ? "" : "　→ 必須條件沒達到，算差評"));
+
         if (!lv.Success)
         {
             lines.Add("【失敗原因】" + lv.FailDetail);
@@ -66,7 +76,8 @@ public static class Diagnosis
 
         if (lv.Success)
         {
-            lines.Add("・用時 " + Clock(lv.Elapsed) + "（目標 " + Clock(lv.TargetTime) + "）" + (lv.Elapsed <= lv.TargetTime ? "　準時 ★" : "　超時"));
+            lines.Add("・用時 " + Clock(lv.Elapsed) + "（目標 " + Clock(lv.TargetTime) + "）" + (lv.Elapsed <= lv.TargetTime ? "　準時 bonus +5" : "　超時"));
+            if (spec.matchPercent < 70f) lines.Add("・需求符合度低於 70%，少一顆星：照委託的「希望」性能調整零件。");
             if (m.MinComfort < 60f || m.MinIntegrity < 60f) lines.Add("・舒適度或貨物低於 60%，少一顆星。" + Advice(lv));
         }
         return lines;

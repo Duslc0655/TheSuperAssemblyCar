@@ -303,7 +303,8 @@ public class WindHazard : Hazard
     // 風壓：每平方公尺受風面積產生多少推力（N）。翻車力矩 = 推力 × 受風中心高度
     // 校正（Play 模式實測）：基本款車子（受風 8 m²）完全不會倒；三片防雨棚的車（受風 17.5 m²、中心 1.9 m）
     // 在陣風較強時會翻；同一台車加 2 塊配重塊就撐得住（強度 1.15 的山區側風仍有風險）。
-    public static float Pressure = 18f;
+    // 城市裡車子縮成 0.5 倍：受風面積 ×1/4、力臂 ×1/2、輪距 ×1/2，翻車力矩相對變成 1/4，所以風壓 ×4（18 → 72）。
+    public static float Pressure = 58f;
     ParticleSystem streaks;
     public float LastForce { get; private set; }
     public float PeakForce { get; private set; }

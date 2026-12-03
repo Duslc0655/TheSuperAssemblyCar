@@ -110,8 +110,9 @@ public class TripMonitor : MonoBehaviour
 
     GameObject MakePassenger(Transform seat, PassengerSpec p)
     {
-        float h = 0.5f * p.height;
-        var g = LevelFx.Prim(PrimitiveType.Capsule, seat, seat.position + seat.up * (0.3f + h), new Vector3(0.45f, h, 0.45f), p.color);
+        float c = level.CellSize;   // 城市裡車子縮小，乘客也一起縮
+        float h = 0.5f * p.height * c;
+        var g = LevelFx.Prim(PrimitiveType.Capsule, seat, seat.position + seat.up * (0.3f * c + h), new Vector3(0.45f * c, h, 0.45f * c), p.color);
         g.transform.rotation = seat.rotation;
         g.name = "Passenger_" + p.name;
         LevelFx.Prim(PrimitiveType.Sphere, g.transform, g.transform.position + seat.up * (h + 0.15f), Vector3.one * 0.7f, new Color(0.95f, 0.82f, 0.7f)).name = "Head";
@@ -120,7 +121,8 @@ public class TripMonitor : MonoBehaviour
 
     GameObject MakeCargo(Transform box, CargoSpec cg)
     {
-        var g = LevelFx.Prim(PrimitiveType.Cube, box, box.position + box.up * (0.225f + cg.size.y * 0.5f), cg.size, cg.color);
+        float c = level.CellSize;
+        var g = LevelFx.Prim(PrimitiveType.Cube, box, box.position + box.up * ((0.225f + cg.size.y * 0.5f) * c), cg.size * c, cg.color);
         g.transform.rotation = box.rotation;
         g.name = "Cargo_" + cg.name;
         return g;

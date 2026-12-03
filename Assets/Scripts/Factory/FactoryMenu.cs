@@ -1,23 +1,41 @@
 using UnityEngine;
 using UnityEngine.UI;
 
-// 車廠內部右側選單（暫定）：顧客訂單、組裝。
-// 「組裝」會打開隊友的 GridBuilder（左側零件面板＋滑鼠放方塊）；其他時候 GridBuilder 關閉。
+// 車廠內部右側選單（暫定）：顧客訂單、駕駛模式、出發實測。（「組裝」鍵先隱藏）
+// 顧客訂單：一格一格的 NPC，點開看訂單詳情，按「開始組裝」接單並打開隊友的 GridBuilder。
+// 組裝時依目前訂單的車型顯示尺寸紅框（SizeLimitFrame）；紅框外不能放零件，超出也不能出發實測。
+// 組裝時右側選單下方顯示訂單檢查表（主體上限、必須條件、性能目標、需求符合度）；主體到上限就不能再放。
 public class FactoryMenu : MonoBehaviour
 {
     public float cameraMaxDistance = 14f;   // 讓攝影機不要拉出廠房外
     [Tooltip("左邊組車零件面板的右緣（螢幕像素），操作指南不會超過這裡")]
     public float leftPanelRightPx = 250f;
     public float guideMaxWidth = 900f;      // 操作指南最寬（畫布單位）
+    [Tooltip("右側選單要不要顯示「組裝」鍵（目前從訂單的「開始組裝」進入）")]
+    public bool showAssemblyButton = false;
 
     enum Mode { None, Orders, Assembly }
 
     readonly Color itemColor = new Color(0.16f, 0.17f, 0.19f, 0.95f);
     readonly Color activeColor = new Color(0.80f, 0.20f, 0.18f, 1f);
 
+    const string AssemblyGuide =
+        "組裝｜左鍵放零件（紅框外不能放）　右鍵刪除　1–0 換零件　中鍵拖曳旋轉視角\n" +
+        "試駕｜T 開始／結束　WASD 駕駛　Shift 煞車　Space 手煞車\n" +
+        "實測｜右邊選駕駛模式，按「出發實測」開到城市";
+
     GridBuilder builder;
-    CommissionBoard board;
+    SizeLimitFrame sizeFrame;
     Button ordersBtn, assemblyBtn, driveBtn, departBtn;
+    Button[] tileBtns;
+    GameObject gridView, detailView;
+    Text detailTitle, detailBody;
+    GameObject reqBox;
+    Text reqText;
+    Commission viewing;
+    Text gridInfo;
+    Button startBtn;
+    float flashUntil;
     GameObject ordersPanel;
     Text hint;
     Image hintBg;
@@ -30,7 +48,21 @@ public class FactoryMenu : MonoBehaviour
     void Awake()
     {
         builder = FindFirstObjectByType<GridBuilder>();
-        if (builder != null) builder.enabled = false;
+        if (builder != null)
+        {
+            builder.enabled = false;
+            // 紅框外不能放零件；主體到訂單上限就不能再放
+            builder.placeCheck = (cell, def) =>
+            {
+                var o = OrderBook.Current;
+                if (!SizeLimitFrame.InBounds(cell, VehicleClasses.Limit(o.vehicleClass))) return "紅框外不能放零件";
+                if (def != null && def.type == PartType.Body && o.maxBody > 0 && CountBodies() >= o.maxBody)
+                    return "主體已達訂單上限（" + o.maxBody + " 格）";
+                return null;
+            };
+        }
+        sizeFrame = gameObject.AddComponent<SizeLimitFrame>();
+        sizeFrame.builder = builder;
 
         var cam = Camera.main;
         var orbit = cam != null ? cam.GetComponent<OrbitCamera>() : null;
@@ -39,6 +71,10 @@ public class FactoryMenu : MonoBehaviour
         UiKit.EnsureEventSystem();
         Build();
         // 從城市實測回來就直接回到組裝
+        // 接著上次的委託（尺寸紅框、檢查表跟著它）
+        var cm = TestDriveSession.CurrentCommission;
+        if (cm != null) OrderBook.Current = cm.Order;
+        else if (CommissionBook.All.Count > 0) OrderBook.Current = CommissionBook.All[0].Order;
         SetMode(TestDriveSession.OpenOrders ? Mode.Orders : TestDriveSession.ReturningToFactory ? Mode.Assembly : Mode.None);
         TestDriveSession.OpenOrders = false;
         RefreshDrive();
@@ -68,22 +104,36 @@ public class FactoryMenu : MonoBehaviour
         ordersBtn.onClick.AddListener(() => SetMode(mode == Mode.Orders ? Mode.None : Mode.Orders));
         assemblyBtn = MenuButton(pr, "組裝", -290f);
         assemblyBtn.onClick.AddListener(() => SetMode(mode == Mode.Assembly ? Mode.None : Mode.Assembly));
+        assemblyBtn.gameObject.SetActive(showAssemblyButton);
+        float y0 = showAssemblyButton ? -420f : -310f;   // 組裝鍵隱藏時，下面的按鈕往上補
 
         // 出發實測：選好駕駛模式，把組好的車開到城市
-        driveBtn = MenuButton(pr, "駕駛：玩家親駕", -420f);
+        driveBtn = MenuButton(pr, "駕駛：玩家親駕", y0);
         driveBtn.onClick.AddListener(ToggleDrive);
-        departBtn = MenuButton(pr, "出發實測", -530f);
+        departBtn = MenuButton(pr, "出發實測", y0 - 110f);
         UiKit.SetButtonColor(departBtn, new Color(0.13f, 0.45f, 0.26f, 1f));
         departBtn.onClick.AddListener(Depart);
         var dnote = UiKit.Label(pr, "DriveNote", "出發前選駕駛模式\n到城市後按 N 也能切換", 20, FontStyle.Normal, new Color(1f, 1f, 1f, 0.5f));
-        UiKit.Anchor(dnote.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, -625f), new Vector2(300, 60));
+        UiKit.Anchor(dnote.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, y0 - 205f), new Vector2(300, 60));
 
-        var note = UiKit.Label(pr, "Note", "（選單項目暫定）", 22, FontStyle.Normal, new Color(1f, 1f, 1f, 0.45f));
-        UiKit.Anchor(note.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0, 30), new Vector2(300, 40));
+        // 組裝時的訂單檢查表
+        var rb = UiKit.Panel(pr, "OrderCheck", new Color(1f, 1f, 1f, 0.06f));
+        UiKit.Anchor(rb.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, y0 - 275f), new Vector2(300f, 400f));
+        reqText = UiKit.Label(rb.rectTransform, "Text", "", 20, FontStyle.Normal, Color.white, TextAnchor.UpperLeft);
+        reqText.rectTransform.anchorMin = Vector2.zero;
+        reqText.rectTransform.anchorMax = Vector2.one;
+        reqText.rectTransform.offsetMin = new Vector2(14f, 10f);
+        reqText.rectTransform.offsetMax = new Vector2(-14f, -10f);
+        reqBox = rb.gameObject;
+        reqBox.SetActive(false);
 
-        // 顧客訂單：委託看板（接下委託後直接進組裝）
-        board = gameObject.AddComponent<CommissionBoard>();
-        ordersPanel = board.Build(canvas.transform, () => SetMode(Mode.Assembly));
+        // 顧客訂單面板：格子（NPC 名字）→ 點開是訂單詳情
+        var op = UiKit.Panel(canvas.transform, "OrdersPanel", new Color(0.95f, 0.94f, 0.90f, 0.97f));
+        UiKit.Anchor(op.rectTransform, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-400f, 0f), new Vector2(880f, 720f));
+        ordersPanel = op.gameObject;
+        BuildOrderGrid(op.rectTransform);
+        BuildOrderDetail(op.rectTransform);
+        ShowGrid();
 
         // 操作指南：放在畫面上方（下方留給試駕的時速）
         hintBg = UiKit.Panel(canvas.transform, "HintBg", new Color(0f, 0f, 0f, 0.55f));
@@ -119,7 +169,8 @@ public class FactoryMenu : MonoBehaviour
         if (builder == null) { Flash("找不到組車系統（GridBuilder）"); return; }
         CarBlueprint bp;
         string err;
-        if (!builder.TryMakeBlueprint(out bp, out err))
+        if (!builder.TryMakeBlueprint(out bp, out err) || !SizeLimitFrame.Check(bp, OrderBook.Current, out err)
+            || !CheckBody(bp, out err))
         {
             if (mode != Mode.Assembly) SetMode(Mode.Assembly);
             Flash("還不能出發：" + err);
@@ -133,6 +184,176 @@ public class FactoryMenu : MonoBehaviour
         hint.text = msg;
         hintBg.gameObject.SetActive(true);
         lastText = null;
+        flashUntil = Time.unscaledTime + 3f;
+    }
+
+    // ───────── 顧客訂單（委託） ─────────
+    // 格子 = 委託人（口碑不夠的還接不到）→ 點開看詳情：組裝規格（車型、主體上限、必須／希望性能）
+    // ＋實測內容（乘客、貨物、路況、目的地）→「開始組裝」接下委託。
+
+    void BuildOrderGrid(RectTransform parent)
+    {
+        var dark = new Color(0.15f, 0.15f, 0.15f);
+        gridView = UiKit.NewUI("Grid", parent).gameObject;
+        UiKit.Stretch((RectTransform)gridView.transform);
+
+        var header = UiKit.Label(gridView.transform, "Header", "顧客訂單", 44, FontStyle.Bold, dark);
+        UiKit.Anchor(header.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -24f), new Vector2(800f, 60f));
+        gridInfo = UiKit.Label(gridView.transform, "Info", "", 22, FontStyle.Normal, new Color(0.35f, 0.35f, 0.35f));
+        UiKit.Anchor(gridInfo.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -84f), new Vector2(800f, 30f));
+
+        const int cols = 3;
+        const float w = 230f, h = 150f, gap = 20f;
+        float left = -(cols * w + (cols - 1) * gap) * 0.5f;
+        var list = CommissionBook.All;
+        tileBtns = new Button[list.Count];
+        for (int i = 0; i < list.Count; i++)
+        {
+            int r = i / cols, c = i % cols;
+            var b = UiKit.Button(gridView.transform, "Npc" + i, "", 30, itemColor);
+            UiKit.Anchor((RectTransform)b.transform, new Vector2(0.5f, 1f), new Vector2(0f, 1f),
+                new Vector2(left + c * (w + gap), -130f - r * (h + gap)), new Vector2(w, h));
+            b.GetComponentInChildren<Text>().supportRichText = true;
+            var cm = list[i];
+            b.onClick.AddListener(() => ShowDetail(cm));
+            tileBtns[i] = b;
+        }
+
+        // 測試用
+        var test = UiKit.Button(gridView.transform, "TestUnlock", "", 18, new Color(0.45f, 0.45f, 0.48f, 1f));
+        UiKit.Anchor((RectTransform)test.transform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(30f, 26f), new Vector2(260f, 46f));
+        test.onClick.AddListener(() => { PlayerProgress.UnlockAllCommissions = !PlayerProgress.UnlockAllCommissions; RefreshTiles(); });
+        var reset = UiKit.Button(gridView.transform, "Reset", "重置進度", 18, new Color(0.55f, 0.3f, 0.3f, 1f));
+        UiKit.Anchor((RectTransform)reset.transform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(305f, 26f), new Vector2(150f, 46f));
+        reset.onClick.AddListener(() => { PlayerProgress.ResetAll(); RefreshTiles(); });
+
+        var note = UiKit.Label(gridView.transform, "Note", "點顧客看訂單詳情", 22, FontStyle.Normal, new Color(0.4f, 0.4f, 0.4f));
+        UiKit.Anchor(note.rectTransform, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-30f, 30f), new Vector2(300f, 40f));
+    }
+
+    void RefreshTiles()
+    {
+        if (tileBtns == null) return;
+        gridInfo.text = "點數 " + PlayerProgress.Points + "　口碑 " + PlayerProgress.Reputation + "（好評越多，客源越多）";
+        var list = CommissionBook.All;
+        for (int i = 0; i < tileBtns.Length; i++)
+        {
+            var c = list[i];
+            bool ok = PlayerProgress.IsAvailable(c);
+            int stars = PlayerProgress.BestStars(c.id);
+            string sub = !ok ? "口碑 " + c.requiredReputation + " 解鎖"
+                       : stars > 0 ? new string('★', stars) + new string('☆', 3 - stars)
+                       : VehicleClasses.Name(c.vehicleClass);
+            tileBtns[i].GetComponentInChildren<Text>().text = "<size=32>" + c.client + "</size>\n<size=22>" + sub + "</size>";
+            bool current = TestDriveSession.CommissionId == c.id;
+            UiKit.SetButtonColor(tileBtns[i], current ? activeColor : ok ? itemColor : new Color(0.5f, 0.5f, 0.52f, 1f));
+        }
+        var tt = gridView.transform.Find("TestUnlock").GetComponentInChildren<Text>();
+        tt.text = PlayerProgress.UnlockAllCommissions ? "測試：全部委託已開放" : "測試：開放全部委託";
+    }
+
+    void BuildOrderDetail(RectTransform parent)
+    {
+        var dark = new Color(0.15f, 0.15f, 0.15f);
+        detailView = UiKit.NewUI("Detail", parent).gameObject;
+        UiKit.Stretch((RectTransform)detailView.transform);
+
+        detailTitle = UiKit.Label(detailView.transform, "Title", "", 40, FontStyle.Bold, dark);
+        UiKit.Anchor(detailTitle.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -22f), new Vector2(800f, 56f));
+
+        var card = UiKit.Panel(detailView.transform, "Card", new Color(1f, 1f, 1f, 0.9f));
+        UiKit.Anchor(card.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -86f), new Vector2(820f, 540f));
+        detailBody = UiKit.Label(card.rectTransform, "Body", "", 19, FontStyle.Normal, new Color(0.2f, 0.2f, 0.2f), TextAnchor.UpperLeft);
+        detailBody.supportRichText = true;
+        detailBody.rectTransform.anchorMin = Vector2.zero;
+        detailBody.rectTransform.anchorMax = Vector2.one;
+        detailBody.rectTransform.offsetMin = new Vector2(22f, 14f);
+        detailBody.rectTransform.offsetMax = new Vector2(-22f, -14f);
+
+        var back = UiKit.Button(detailView.transform, "Back", "返回", 30, new Color(0.45f, 0.45f, 0.47f, 1f));
+        UiKit.Anchor((RectTransform)back.transform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(30f, 26f), new Vector2(200f, 76f));
+        back.onClick.AddListener(ShowGrid);
+
+        startBtn = UiKit.Button(detailView.transform, "Start", "開始組裝", 32, new Color(0.13f, 0.45f, 0.26f, 1f));
+        UiKit.Anchor((RectTransform)startBtn.transform, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-30f, 26f), new Vector2(360f, 76f));
+        startBtn.onClick.AddListener(StartAssembly);
+    }
+
+    void ShowGrid()
+    {
+        viewing = null;
+        gridView.SetActive(true);
+        detailView.SetActive(false);
+        RefreshTiles();
+    }
+
+    void ShowDetail(Commission c)
+    {
+        viewing = c;
+        gridView.SetActive(false);
+        detailView.SetActive(true);
+        detailTitle.text = c.client;
+        detailBody.text = c.Briefing() +
+            "\n<color=#888888>沒達到「必須」是差評；「希望」算需求符合度。星數＝抵達＋符合度 ≥ 70%＋舒適與貨物 ≥ 60%。</color>";
+        bool ok = PlayerProgress.IsAvailable(c);
+        startBtn.interactable = ok;
+        startBtn.GetComponentInChildren<Text>().text = !ok ? "口碑不夠（需要 " + c.requiredReputation + "）"
+            : TestDriveSession.CommissionId == c.id ? "繼續組裝" : "開始組裝";
+    }
+
+    void StartAssembly()
+    {
+        if (viewing == null || !PlayerProgress.IsAvailable(viewing)) return;
+        TestDriveSession.CommissionId = viewing.id;
+        OrderBook.Current = viewing.Order;
+        SetMode(Mode.Assembly);
+    }
+
+    int CountBodies()
+    {
+        int n = 0;
+        if (builder == null) return 0;
+        foreach (var kv in builder.Blocks)
+        {
+            var info = kv.Value != null ? kv.Value.GetComponent<BlockInfo>() : null;
+            if (info != null && info.def != null && info.def.type == PartType.Body) n++;
+        }
+        return n;
+    }
+
+    static bool CheckBody(CarBlueprint bp, out string err)
+    {
+        err = null;
+        var o = OrderBook.Current;
+        var c = OrderCheck.Evaluate(o, bp);
+        if (c.bodyOk) return true;
+        err = "主體 " + c.bodyCount + " 格，超過訂單上限 " + o.maxBody + " 格";
+        return false;
+    }
+
+    void RefreshChecklist()
+    {
+        if (reqText == null || builder == null) return;
+        var parts = new System.Collections.Generic.List<PartDef>();
+        foreach (var kv in builder.Blocks)
+        {
+            var info = kv.Value != null ? kv.Value.GetComponent<BlockInfo>() : null;
+            if (info != null) parts.Add(info.def);
+        }
+        var o = OrderBook.Current;
+        string t = OrderText.Checklist(o, OrderCheck.Evaluate(o, parts));
+        if (reqText.text != t) reqText.text = t;
+    }
+
+    // 組裝時，操作指南下面接著顯示訂單車型和紅框狀態
+    void Update()
+    {
+        if (reqBox != null && reqBox.activeSelf != (mode == Mode.Assembly)) reqBox.SetActive(mode == Mode.Assembly);
+        if (mode == Mode.Assembly) RefreshChecklist();
+        if (mode != Mode.Assembly || Time.unscaledTime < flashUntil) return;
+        string s = AssemblyGuide;
+        if (sizeFrame != null && sizeFrame.Status.Length > 0) s += "\n" + sizeFrame.Status;
+        if (hint.text != s) hint.text = s;
     }
 
     void SetMode(Mode m)
@@ -141,13 +362,14 @@ public class FactoryMenu : MonoBehaviour
         UiKit.SetButtonColor(ordersBtn, m == Mode.Orders ? activeColor : itemColor);
         UiKit.SetButtonColor(assemblyBtn, m == Mode.Assembly ? activeColor : itemColor);
         ordersPanel.SetActive(m == Mode.Orders);
-        if (m == Mode.Orders && board != null) board.Refresh();
+        if (m == Mode.Orders) ShowGrid();
         if (builder != null) builder.enabled = m == Mode.Assembly;
 
         switch (m)
         {
             case Mode.Assembly:
-                hint.text = "組裝｜左鍵放零件　右鍵刪除　1–0 換零件　中鍵拖曳旋轉視角\n試駕｜T 開始／結束　WASD 駕駛　Shift 煞車　Space 手煞車\n實測｜右邊選駕駛模式，按「出發實測」開到城市" + (TestDriveSession.CurrentCommission != null ? "（委託：" + TestDriveSession.CurrentCommission.client + "）" : "（沒接委託＝自由試駕）");
+                hint.text = AssemblyGuide;
+                flashUntil = 0f;
                 break;
             case Mode.Orders:
                 hint.text = "";

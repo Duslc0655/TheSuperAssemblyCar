@@ -3,6 +3,10 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 
+/// <summary>
+/// 車庫組裝：格線上放零件。左邊面板 = 零件清單（鎖住的零件點一下用點數解鎖）、
+/// 車輛物理參數（重心、受風、避震、遮雨、固定網）、目前委託的需求檢查。
+/// </summary>
 public class GridBuilder : MonoBehaviour
 {
     public float cellSize = 1f;
@@ -21,9 +25,9 @@ public class GridBuilder : MonoBehaviour
     string hint = "";
     int selected = 0;
     Rect panelRect;
-    float yStats, yTest, yName, ySave, yHint;
+    float panelHeight = 900f;   // 上一格畫出來的面板高度；螢幕不夠高就整個縮小
 
-    const float BtnH = 34f, Gap = 4f, PanelW = 230f, StatsH = 196f;
+    const float BtnH = 28f, Gap = 3f, PanelW = 240f;
 
     void Start()
     {
@@ -31,13 +35,7 @@ public class GridBuilder : MonoBehaviour
         if (cam != null) orbit = cam.GetComponent<OrbitCamera>();
         if (vehicleRoot == null)
             vehicleRoot = new GameObject("Vehicle").transform;
-
-        yStats = 20 + PartCatalog.All.Length * (BtnH + Gap) + 4;
-        yTest = yStats + StatsH;
-        yName = yTest + BtnH + 6;
-        ySave = yName + 32;
-        yHint = ySave + BtnH + 4;
-        panelRect = new Rect(10, 10, PanelW, yHint + 60);
+        if (!PlayerProgress.IsUnlocked(PartCatalog.All[selected])) selected = 0;
         RebuildGhost();
 
         // 從城市實測回來：把剛剛開出去的車擺回格子上
@@ -59,9 +57,16 @@ public class GridBuilder : MonoBehaviour
         if (blocks.Count == 0) { error = "先放一些方塊"; return false; }
         VehicleStats st = CurrentStats();
         if (st.Overloaded) { error = "超過負荷值（" + st.load.ToString("0.#") + " / " + st.loadCapacity.ToString("0.#") + "），加主體或拿掉零件"; return false; }
-        int engines = CountOf(PartType.Engine), wheels = CountOf(PartType.Wheel);
-        if (engines == 0) { error = "車子沒有引擎"; return false; }
-        if (wheels == 0) { error = "車子沒有輪胎"; return false; }
+        var prof = CurrentProfile();
+        if (prof.engines == 0) { error = "車子沒有引擎"; return false; }
+        if (prof.wheels == 0) { error = "車子沒有輪胎"; return false; }
+
+        var c = TestDriveSession.CurrentCommission;
+        if (c != null)
+        {
+            if (prof.seats < c.passengers.Count) { error = c.client + " 這趟有 " + c.passengers.Count + " 位乘客，車上只有 " + prof.seats + " 個座椅"; return false; }
+            if (prof.cargoSlots < c.cargo.Count) { error = "這趟有 " + c.cargo.Count + " 件貨物，車上只有 " + prof.cargoSlots + " 個載物籃"; return false; }
+        }
 
         bp = new CarBlueprint { name = string.IsNullOrWhiteSpace(carName) ? "MyCar" : carName };
         foreach (var kv in blocks)
@@ -114,10 +119,10 @@ public class GridBuilder : MonoBehaviour
         if (!typing && kb != null && kb.tKey.wasPressedThisFrame) ToggleTestDrive();
         if (testDriving) { ghost.SetActive(false); return; }
 
-        // 數字鍵 1~6 切換零件
+        // 數字鍵 1~9、0 切換零件（前 10 個）
         if (!typing && kb != null)
-            for (int i = 0; i < PartCatalog.All.Length; i++)
-                if (kb[Key.Digit1 + i].wasPressedThisFrame) Select(i);
+            for (int i = 0; i < Mathf.Min(10, PartCatalog.All.Length); i++)
+                if (kb[i < 9 ? Key.Digit1 + i : Key.Digit0].wasPressedThisFrame) Select(i);
 
         bool altHeld = kb != null && kb.leftAltKey.isPressed;
         if (overPanel || altHeld || typing) { ghost.SetActive(false); return; }
@@ -151,7 +156,9 @@ public class GridBuilder : MonoBehaviour
         if (mouse.leftButton.wasPressedThisFrame)
         {
             PartDef def = PartCatalog.All[selected];
-            if (def.maxPerCar > 0 && CountOf(def.type) >= def.maxPerCar)
+            if (!PlayerProgress.IsUnlocked(def))
+                hint = def.displayName + " 還沒解鎖（" + def.unlockCost + " 點）";
+            else if (def.maxPerCar > 0 && CountOf(def.type) >= def.maxPerCar)
                 hint = def.displayName + " 一台車最多 " + def.maxPerCar + " 個";
             else
                 PlaceBlock(cell, def);
@@ -224,15 +231,15 @@ public class GridBuilder : MonoBehaviour
         if (bp == null) { hint = "找不到：" + carName; return; }
 
         ClearAll();
-        int n = 0;
+        int n = 0, skipped = 0;
         foreach (var b in bp.blocks)
         {
             PartDef def = CarLibrary.FindPart(b.part);
-            if (def == null) continue;
+            if (def == null) { skipped++; continue; }
             PlaceBlock(new Vector3Int(b.x, b.y, b.z), def);
             n++;
         }
-        hint = "已載入：" + bp.name + "（" + n + " 個方塊）";
+        hint = "已載入：" + bp.name + "（" + n + " 個方塊" + (skipped > 0 ? "，" + skipped + " 個舊零件略過" : "") + "）";
     }
 
     void ClearAll()
@@ -246,6 +253,13 @@ public class GridBuilder : MonoBehaviour
 
     void Select(int index)
     {
+        var def = PartCatalog.All[index];
+        if (!PlayerProgress.IsUnlocked(def))
+        {
+            // 鎖住的零件：點數夠就直接解鎖
+            if (PlayerProgress.TryUnlock(def)) hint = "已解鎖：" + def.displayName + "（剩 " + PlayerProgress.Points + " 點）";
+            else { hint = def.displayName + " 需要 " + def.unlockCost + " 點，目前 " + PlayerProgress.Points + " 點"; return; }
+        }
         selected = index;
         RebuildGhost();
     }
@@ -296,66 +310,103 @@ public class GridBuilder : MonoBehaviour
         return VehicleStats.From(defs);
     }
 
+    VehicleProfile CurrentProfile()
+    {
+        var list = new List<KeyValuePair<Vector3Int, PartDef>>();
+        foreach (var kv in blocks) list.Add(new KeyValuePair<Vector3Int, PartDef>(kv.Key, kv.Value.GetComponent<BlockInfo>().def));
+        return VehicleProfile.From(list);
+    }
+
     // ───────────────────────── 介面 ─────────────────────────
 
     void OnGUI()
     {
-        var btn = new GUIStyle(GUI.skin.button) { fontSize = 16 };
-        var lbl = new GUIStyle(GUI.skin.label) { fontSize = 15 };
+        var btn = new GUIStyle(GUI.skin.button) { fontSize = 15, alignment = TextAnchor.MiddleLeft };
+        var lbl = new GUIStyle(GUI.skin.label) { fontSize = 14, wordWrap = true };
         lbl.normal.textColor = Color.white;
-        var field = new GUIStyle(GUI.skin.textField) { fontSize = 16 };
+        var head = new GUIStyle(lbl) { fontSize = 15, fontStyle = FontStyle.Bold };
+        var field = new GUIStyle(GUI.skin.textField) { fontSize = 15 };
+        var warn = new GUIStyle(lbl); warn.normal.textColor = new Color(1f, 0.55f, 0.45f);
+        var good = new GUIStyle(lbl); good.normal.textColor = new Color(0.55f, 1f, 0.6f);
+
+        float sc = Mathf.Clamp((Screen.height - 20f) / Mathf.Max(100f, panelHeight), 0.5f, 1f);
+        GUI.matrix = Matrix4x4.Scale(new Vector3(sc, sc, 1f));
 
         if (testDriving)
         {
             GUI.Box(new Rect(10, 10, PanelW, 60), "");
-            if (GUI.Button(new Rect(20, 20, PanelW - 20, BtnH), "T  Back to Edit", btn))
+            if (GUI.Button(new Rect(20, 20, PanelW - 20, 32), "T  回到組裝", btn))
                 ToggleTestDrive();
             return;
         }
 
-        GUI.Box(panelRect, "");
+        GUI.Box(new Rect(10, 10, PanelW, panelHeight - 10f), "");
+        float x = 20f, w = PanelW - 20f, y = 18f;
+
+        GUI.Label(new Rect(x, y, w, 22), "零件　　　點數 " + PlayerProgress.Points, head); y += 24f;
         Color old = GUI.backgroundColor;
         for (int i = 0; i < PartCatalog.All.Length; i++)
         {
-            Rect r = new Rect(20, 20 + i * (BtnH + Gap), PanelW - 20, BtnH);
-            GUI.backgroundColor = i == selected ? Color.green : Color.white;
-            if (GUI.Button(r, (i + 1) + "  " + PartCatalog.All[i].displayName, btn)) Select(i);
+            var d = PartCatalog.All[i];
+            bool unlocked = PlayerProgress.IsUnlocked(d);
+            string key = i < 9 ? (i + 1).ToString() : i == 9 ? "0" : " ";
+            string label = key + "  " + d.displayName + (unlocked ? "" : "　[鎖] " + d.unlockCost + " 點");
+            GUI.backgroundColor = i == selected ? Color.green : unlocked ? Color.white : new Color(0.55f, 0.55f, 0.6f);
+            Rect r = new Rect(x, y, w, BtnH);
+            if (GUI.Button(r, new GUIContent(label, d.description), btn)) Select(i);
+            y += BtnH + Gap;
         }
         GUI.backgroundColor = old;
+        // 滑鼠停在零件上：顯示說明
+        string tip = GUI.tooltip;
+        GUI.Label(new Rect(x, y, w, 52), string.IsNullOrEmpty(tip) ? PartCatalog.All[selected].description : tip, lbl);
+        y += 54f;
 
-        float mass = 0f;
-        foreach (var b in blocks.Values) mass += b.GetComponent<BlockInfo>().def.mass;
+        // 重量、負荷
         VehicleStats st = CurrentStats();
-        GUI.Label(new Rect(20, yStats, PanelW - 20, 22),
-            "方塊 " + blocks.Count + "　重量 " + mass.ToString("0.0"), lbl);
-        var loadLbl = new GUIStyle(lbl);
-        loadLbl.normal.textColor = st.Overloaded ? new Color(1f, 0.4f, 0.35f) : Color.white;
-        GUI.Label(new Rect(20, yStats + 22, PanelW - 20, 22),
-            "負荷 " + st.load.ToString("0.#") + " / " + st.loadCapacity.ToString("0.#") + (st.Overloaded ? "（超載）" : ""), loadLbl);
-        for (int i = 0; i < 5; i++)
+        var prof = CurrentProfile();
+        GUI.Label(new Rect(x, y, w, 20), "方塊 " + blocks.Count + "　重量 " + prof.mass.ToString("0.0"), lbl); y += 20f;
+        GUI.Label(new Rect(x, y, w, 20), "負荷 " + st.load.ToString("0.#") + " / " + st.loadCapacity.ToString("0.#") + (st.Overloaded ? "（超載）" : ""), st.Overloaded ? warn : lbl); y += 24f;
+
+        // 物理參數（取捨）
+        GUI.Label(new Rect(x, y, w, 20), "物理參數", head); y += 22f;
+        if (prof.wheels > 0)
         {
-            float y = yStats + 50 + i * 26;
-            GUI.Label(new Rect(20, y, 44, 22), VehicleStats.Names[i], lbl);
-            Rect bar = new Rect(66, y + 5, PanelW - 66 - 44, 12);
-            GUI.color = new Color(0.3f, 0.3f, 0.3f);
-            GUI.DrawTexture(bar, Texture2D.whiteTexture);
-            GUI.color = new Color(0.35f, 0.8f, 0.45f);
-            GUI.DrawTexture(new Rect(bar.x, bar.y, bar.width * st[i] / VehicleStats.Max, bar.height), Texture2D.whiteTexture);
-            GUI.color = Color.white;
-            GUI.Label(new Rect(PanelW - 38, y, 40, 22), st[i].ToString("0.#"), lbl);
+            var tipStyle = prof.TipRatio < 1.5f ? warn : lbl;
+            GUI.Label(new Rect(x, y, w, 20), "重心 " + prof.comHeight.ToString("0.00") + " m　輪距 " + prof.trackWidth.ToString("0.0") + " m", lbl); y += 20f;
+            GUI.Label(new Rect(x, y, w, 20), "側翻穩定比 " + prof.TipRatio.ToString("0.0") + (prof.TipRatio < 1.5f ? "（容易翻！）" : ""), tipStyle); y += 20f;
         }
+        else { GUI.Label(new Rect(x, y, w, 20), "還沒有輪胎", warn); y += 20f; }
+        GUI.Label(new Rect(x, y, w, 20), "受風面積 " + prof.windArea.ToString("0.0") + " m²（中心高 " + prof.windCenterHeight.ToString("0.0") + " m）", prof.windArea > 12f ? warn : lbl); y += 20f;
+        GUI.Label(new Rect(x, y, w, 20), "避震 " + Mathf.RoundToInt(prof.suspension) + "　顛簸傳進車內 " + Mathf.RoundToInt(prof.GScale * 100f) + "%", lbl); y += 20f;
+        GUI.Label(new Rect(x, y, w, 20), "遮雨：座位 " + prof.coveredSeats + "/" + prof.seats + "　貨物 " + prof.coveredCargo + "/" + prof.cargoSlots, lbl); y += 20f;
+        GUI.Label(new Rect(x, y, w, 20), "固定網：貨物 " + prof.securedCargo + "/" + prof.cargoSlots, lbl); y += 24f;
 
-        if (GUI.Button(new Rect(20, yTest, PanelW - 20, BtnH), "T  Test Drive", btn))
+        // 委託需求
+        var c = TestDriveSession.CurrentCommission;
+        if (c != null)
         {
-            ToggleTestDrive();
-            return;
+            GUI.Label(new Rect(x, y, w, 20), "委託：" + c.client, head); y += 22f;
+            bool seatsOk = prof.seats >= c.passengers.Count, cargoOk = prof.cargoSlots >= c.cargo.Count;
+            GUI.Label(new Rect(x, y, w, 20), "座椅 " + prof.seats + " / 需要 " + c.passengers.Count, seatsOk ? good : warn); y += 20f;
+            GUI.Label(new Rect(x, y, w, 20), "載物籃 " + prof.cargoSlots + " / 需要 " + c.cargo.Count, cargoOk ? good : warn); y += 20f;
+            var hz = new List<string>();
+            foreach (var h in c.hazards) hz.Add(Commission.HazardName(h.kind));
+            GUI.Label(new Rect(x, y, w, 40), "路況：" + string.Join("、", hz), lbl); y += 42f;
         }
+        else { GUI.Label(new Rect(x, y, w, 20), "（自由試駕，沒有接委託）", lbl); y += 24f; }
 
-        carName = GUI.TextField(new Rect(20, yName, PanelW - 20, 28), carName, 24, field);
-        float half = (PanelW - 20 - 4) / 2f;
-        if (GUI.Button(new Rect(20, ySave, half, BtnH), "Save", btn)) SaveCar();
-        if (GUI.Button(new Rect(20 + half + 4, ySave, half, BtnH), "Load", btn)) LoadCar();
+        if (GUI.Button(new Rect(x, y, w, 30), "T  車廠內試駕", btn)) { ToggleTestDrive(); return; }
+        y += 34f;
+        carName = GUI.TextField(new Rect(x, y, w, 26), carName, 24, field); y += 30f;
+        float half = (w - 4) / 2f;
+        if (GUI.Button(new Rect(x, y, half, 30), "存檔", btn)) SaveCar();
+        if (GUI.Button(new Rect(x + half + 4, y, half, 30), "讀檔", btn)) LoadCar();
+        y += 34f;
+        GUI.Label(new Rect(x, y, w, 44), hint, lbl);
+        y += 46f;
 
-        GUI.Label(new Rect(20, yHint, PanelW - 20, 60), hint, lbl);
+        panelHeight = y + 10f;
+        panelRect = new Rect(10 * sc, 10 * sc, PanelW * sc, y * sc);   // 螢幕座標（滑鼠判斷用）
     }
 }

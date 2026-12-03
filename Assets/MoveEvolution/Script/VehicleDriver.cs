@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 
 public class VehicleDriver : MonoBehaviour, IVehicleController
@@ -59,7 +59,7 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
         get
         {
             if (!IsOperational) return 0f;
-            float radius = 0.5f * cellSize * wheelScale;
+            float radius = 0.5f * cellSize * wheelScale * avgWheelMul;
             return topSpeed * Mathf.Deg2Rad * radius * 3.6f;
         }
     }
@@ -81,6 +81,12 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
     }
 
     public Bounds LocalBounds { get { return cachedBounds; } }
+
+    // 主車體的剛體（側風、G 力計算用）；被撞散時會換成最大的那一塊
+    public Rigidbody MainBody { get { return mainChunk != null ? mainChunk.rb : null; } }
+    // 主車體上還在的方塊（找座位、載物籃用）
+    public List<BlockInfo> MainBlocks { get { return mainChunk != null ? mainChunk.blocks : new List<BlockInfo>(); } }
+    public bool IsFlippedNow { get { return mainChunk != null && Vector3.Dot(mainChunk.transform.up, Vector3.up) < 0.35f; } }
 
     // ── 給編輯器（GridBuilder）用的 ──
 
@@ -118,6 +124,7 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
     float inThrottle, inSteer, inBrake;
     bool inHandbrake;
     float cellSize = 1f;
+    float avgWheelMul = 1f;
 
     static readonly Vector3Int[] Dirs =
     {
@@ -131,6 +138,7 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
     public bool Build(Dictionary<Vector3Int, GameObject> blocks)
     {
         var solidList = new List<BlockInfo>();
+        float maxWheelR = 1f, wheelMulSum = 0f; int wheelCount = 0;
         int minWheelZ = int.MaxValue, maxWheelZ = int.MinValue;
         foreach (var kv in blocks)
         {
@@ -138,8 +146,10 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
             info.cell = kv.Key;
             info.broken = false;
             info.chunk = null;
-            if (info.def.type == PartType.Wheel)
+            if (info.def.IsWheel)
             {
+                maxWheelR = Mathf.Max(maxWheelR, info.def.WheelRadiusMul);
+                wheelMulSum += info.def.WheelRadiusMul; wheelCount++;
                 minWheelZ = Mathf.Min(minWheelZ, kv.Key.z);
                 maxWheelZ = Mathf.Max(maxWheelZ, kv.Key.z);
                 continue;
@@ -155,7 +165,10 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
         BoxCollider firstBox = solidList[0].GetComponent<BoxCollider>();
         if (firstBox != null) cellSize = firstBox.size.x;
 
-        foreach (var go in blocks.Values) go.transform.position += Vector3.up * liftHeight;
+        avgWheelMul = wheelCount > 0 ? wheelMulSum / wheelCount : 1f;
+        // 大輪胎比一格還大，要多抬高一點，不然一生成就卡進地面
+        float extraLift = Mathf.Max(0f, 0.5f * cellSize * wheelScale * maxWheelR - 0.5f * cellSize);
+        foreach (var go in blocks.Values) go.transform.position += Vector3.up * (liftHeight + extraLift);
 
         // 非輪胎方塊：相連的算同一群，每一群一個剛體
         foreach (var comp in FindComponents(solidList))
@@ -168,7 +181,7 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
         foreach (var kv in blocks)
         {
             BlockInfo info = kv.Value.GetComponent<BlockInfo>();
-            if (info.def.type != PartType.Wheel) continue;
+            if (!info.def.IsWheel) continue;
             wheels.Add(MakeWheel(info, hasFrontAxle && info.cell.z == maxWheelZ));
         }
 
@@ -187,7 +200,7 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
         float cell = box.size.x;
         DestroyImmediate(box);
         SphereCollider sphere = go.AddComponent<SphereCollider>();
-        sphere.radius = 0.5f * cell * wheelScale;
+        sphere.radius = 0.5f * cell * wheelScale * info.def.WheelRadiusMul;
 
         Transform visual = go.transform.GetChild(0);
         Vector3 s = visual.localScale;
@@ -528,7 +541,7 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
         dir.y += 0.3f;
         dir = dir.sqrMagnitude > 0.0001f ? dir.normalized : Vector3.up;
 
-        if (b.def.type == PartType.Wheel)
+        if (b.def.IsWheel)
         {
             foreach (var w in wheels)
             {

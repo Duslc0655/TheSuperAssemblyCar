@@ -16,6 +16,7 @@ public class FactoryMenu : MonoBehaviour
     readonly Color activeColor = new Color(0.80f, 0.20f, 0.18f, 1f);
 
     GridBuilder builder;
+    CommissionBoard board;
     Button ordersBtn, assemblyBtn, driveBtn, departBtn;
     GameObject ordersPanel;
     Text hint;
@@ -38,7 +39,8 @@ public class FactoryMenu : MonoBehaviour
         UiKit.EnsureEventSystem();
         Build();
         // 從城市實測回來就直接回到組裝
-        SetMode(TestDriveSession.ReturningToFactory ? Mode.Assembly : Mode.None);
+        SetMode(TestDriveSession.OpenOrders ? Mode.Orders : TestDriveSession.ReturningToFactory ? Mode.Assembly : Mode.None);
+        TestDriveSession.OpenOrders = false;
         RefreshDrive();
     }
 
@@ -79,17 +81,9 @@ public class FactoryMenu : MonoBehaviour
         var note = UiKit.Label(pr, "Note", "（選單項目暫定）", 22, FontStyle.Normal, new Color(1f, 1f, 1f, 0.45f));
         UiKit.Anchor(note.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0, 30), new Vector2(300, 40));
 
-        // 顧客訂單面板（暫定內容）
-        var op = UiKit.Panel(canvas.transform, "OrdersPanel", new Color(0.95f, 0.94f, 0.90f, 0.97f));
-        UiKit.Anchor(op.rectTransform, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-400f, 0f), new Vector2(620f, 640f));
-        var oh = UiKit.Label(op.rectTransform, "Header", "顧客訂單", 44, FontStyle.Bold, new Color(0.15f, 0.15f, 0.15f));
-        UiKit.Anchor(oh.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, -28), new Vector2(560, 64));
-        var ob = UiKit.Label(op.rectTransform, "Body",
-            "訂單系統尚未完成。\n\n之後這裡會列出 NPC 的需求：\n・硬性條件（例：容納 ≥ 3）\n・五項性能的目標與權重\n・要走的路線\n\n" +
-            "範例　林太太｜接兩個小孩放學\n　容納 ≥ 3，最在乎舒適與穩定",
-            28, FontStyle.Normal, new Color(0.2f, 0.2f, 0.2f), TextAnchor.UpperLeft);
-        UiKit.Anchor(ob.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, -110), new Vector2(540, 500));
-        ordersPanel = op.gameObject;
+        // 顧客訂單：委託看板（接下委託後直接進組裝）
+        board = gameObject.AddComponent<CommissionBoard>();
+        ordersPanel = board.Build(canvas.transform, () => SetMode(Mode.Assembly));
 
         // 操作指南：放在畫面上方（下方留給試駕的時速）
         hintBg = UiKit.Panel(canvas.transform, "HintBg", new Color(0f, 0f, 0f, 0.55f));
@@ -147,12 +141,13 @@ public class FactoryMenu : MonoBehaviour
         UiKit.SetButtonColor(ordersBtn, m == Mode.Orders ? activeColor : itemColor);
         UiKit.SetButtonColor(assemblyBtn, m == Mode.Assembly ? activeColor : itemColor);
         ordersPanel.SetActive(m == Mode.Orders);
+        if (m == Mode.Orders && board != null) board.Refresh();
         if (builder != null) builder.enabled = m == Mode.Assembly;
 
         switch (m)
         {
             case Mode.Assembly:
-                hint.text = "組裝｜左鍵放零件　右鍵刪除　1–7 換零件　中鍵拖曳旋轉視角\n試駕｜T 開始／結束　WASD 駕駛　Shift 煞車　Space 手煞車\n實測｜右邊選駕駛模式，按「出發實測」開到城市";
+                hint.text = "組裝｜左鍵放零件　右鍵刪除　1–0 換零件　中鍵拖曳旋轉視角\n試駕｜T 開始／結束　WASD 駕駛　Shift 煞車　Space 手煞車\n實測｜右邊選駕駛模式，按「出發實測」開到城市" + (TestDriveSession.CurrentCommission != null ? "（委託：" + TestDriveSession.CurrentCommission.client + "）" : "（沒接委託＝自由試駕）");
                 break;
             case Mode.Orders:
                 hint.text = "";

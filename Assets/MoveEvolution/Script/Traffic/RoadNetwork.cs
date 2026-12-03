@@ -149,6 +149,20 @@ public class RoadNetwork
         return edge >= 0;
     }
 
+    /// <summary>離 p 最近的道路中心點的半路寬（公尺）。</summary>
+    public float HalfWidthNear(Vector3 p, out Vector3 center)
+    {
+        float best = float.MaxValue, hw = 3f;
+        center = p;
+        foreach (var ed in data.edges)
+            for (int i = 0; i < ed.pts.Count; i++)
+            {
+                float d = Flat(ed.pts[i] - p);
+                if (d < best) { best = d; hw = ed.hw[i]; center = ed.pts[i]; }
+            }
+        return hw;
+    }
+
     // ───────── 路口通行權 ─────────
     // 同一時間只讓「同一個方向來的車」進路口；別的方向要在停止線前等。
 

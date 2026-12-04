@@ -4,6 +4,8 @@ using UnityEngine.UI;
 
 /// <summary>
 /// 實測關卡畫面：上方委託資訊、左下乘客/貨物狀態條與 G 力表、右下小地圖、事件提示、結算畫面。
+/// 失敗時：先收掉所有 HUD、上下黑邊＋失敗原因字幕，播 FailCinematic（慢動作運鏡），
+/// 播完只留一顆【查看診斷】按鈕，玩家自己點才打開結算（再點一次收起來）。
 /// </summary>
 public class LevelHud : MonoBehaviour
 {
@@ -22,6 +24,16 @@ public class LevelHud : MonoBehaviour
     RenderTexture mapRT;
     RectTransform arrow;
     const float MapSize = 75f;
+
+    // 失敗運鏡
+    readonly List<GameObject> hudParts = new List<GameObject>();
+    bool failCine;
+    RectTransform barTop, barBot;
+    CanvasGroup caption, diagGroup;
+    Button diagBtn;
+    Text diagLabel;
+    float letter, letterTarget, capAlpha, capTarget, diagAlpha, diagTarget;
+    const float LetterboxH = 130f;
 
     public void Setup(LevelRunner lv)
     {
@@ -43,17 +55,19 @@ public class LevelHud : MonoBehaviour
         UiKit.Anchor(bg.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -16f), new Vector2(980f, 64f));
         info = UiKit.Label(bg.rectTransform, "Info", "", 28, FontStyle.Bold, Color.white);
         UiKit.Stretch(info.rectTransform);
+        hudParts.Add(bg.gameObject);
 
         var bb = UiKit.Panel(canvas.transform, "BannerBg", new Color(0f, 0f, 0f, 0f));
         UiKit.Anchor(bb.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -110f), new Vector2(1200f, 80f));
         banner = UiKit.Label(bb.rectTransform, "Banner", "", 44, FontStyle.Bold, Color.white);
         UiKit.Stretch(banner.rectTransform);
         banner.gameObject.AddComponent<Outline>().effectColor = new Color(0f, 0f, 0f, 0.8f);
+        hudParts.Add(bb.gameObject);
     }
 
     public void Banner(string text, Color c)
     {
-        if (banner == null) return;
+        if (banner == null || failCine) return;
         banner.text = text;
         banner.color = c;
         bannerTimer = 3.5f;
@@ -68,6 +82,7 @@ public class LevelHud : MonoBehaviour
         float h = 40f + rows * 46f + 20f;
         var bg = UiKit.Panel(canvas.transform, "StatusBg", new Color(0.05f, 0.05f, 0.06f, 0.78f));
         UiKit.Anchor(bg.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(24f, 24f), new Vector2(430f, h));
+        hudParts.Add(bg.gameObject);
         var title = UiKit.Label(bg.rectTransform, "Title", "乘客與貨物", 24, FontStyle.Bold, new Color(1f, 1f, 1f, 0.8f), TextAnchor.MiddleLeft);
         UiKit.Anchor(title.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, -8f), new Vector2(400f, 32f));
 
@@ -132,6 +147,7 @@ public class LevelHud : MonoBehaviour
 
         var frame = UiKit.Panel(canvas.transform, "MapFrame", new Color(0f, 0f, 0f, 0.8f));
         UiKit.Anchor(frame.rectTransform, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-24f, 24f), new Vector2(330f, 330f));
+        hudParts.Add(frame.gameObject);
         var rawGo = UiKit.NewUI("Map", frame.rectTransform);
         var raw = rawGo.gameObject.AddComponent<RawImage>();
         raw.texture = mapRT;
@@ -156,6 +172,7 @@ public class LevelHud : MonoBehaviour
 
     void LateUpdate()
     {
+        if (failCine) AnimateCinematicUi(Time.unscaledDeltaTime);
         if (level == null || level.Monitor == null) return;
         var m = level.Monitor;
 
@@ -194,7 +211,7 @@ public class LevelHud : MonoBehaviour
 
         // 小地圖跟著車
         Transform body = level.Car != null ? level.Car.VehicleTransform : null;
-        if (body != null && mapCam != null)
+        if (body != null && mapCam != null && mapCam.enabled)
         {
             mapCam.transform.position = new Vector3(body.position.x, body.position.y + 150f, body.position.z);
             Vector3 f = body.forward; f.y = 0f;
@@ -203,17 +220,104 @@ public class LevelHud : MonoBehaviour
         }
     }
 
+    // ───────── 失敗運鏡 ─────────
+
+    void BeginFailCinematic()
+    {
+        failCine = true;
+        // 收掉所有 HUD：關卡資訊、狀態條、小地圖、左上的城市面板、車子的時速表
+        foreach (var g in hudParts) if (g != null) g.SetActive(false);
+        var city = transform.Find("CityTestDriveCanvas");
+        if (city != null) { var c = city.GetComponent<Canvas>(); if (c != null) c.enabled = false; }
+        if (level.Car != null) level.Car.showHud = false;
+        if (mapCam != null) mapCam.enabled = false;
+
+        BuildCinematicUi();
+        letterTarget = 1f;
+        capTarget = 1f;
+
+        var fc = gameObject.AddComponent<FailCinematic>();
+        fc.Play(level, OnFailCinematicDone);
+    }
+
+    void BuildCinematicUi()
+    {
+        // 上下黑邊
+        barTop = UiKit.Panel(canvas.transform, "LetterboxTop", Color.black).rectTransform;
+        barTop.anchorMin = new Vector2(0f, 1f); barTop.anchorMax = new Vector2(1f, 1f);
+        barTop.pivot = new Vector2(0.5f, 1f); barTop.anchoredPosition = Vector2.zero; barTop.sizeDelta = new Vector2(0f, 0f);
+        barBot = UiKit.Panel(canvas.transform, "LetterboxBottom", Color.black).rectTransform;
+        barBot.anchorMin = new Vector2(0f, 0f); barBot.anchorMax = new Vector2(1f, 0f);
+        barBot.pivot = new Vector2(0.5f, 0f); barBot.anchoredPosition = Vector2.zero; barBot.sizeDelta = new Vector2(0f, 0f);
+
+        // 下方黑邊裡的字幕：任務失敗＋原因
+        var capRoot = UiKit.NewUI("Caption", canvas.transform);
+        UiKit.Anchor(capRoot, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 10f), new Vector2(1600f, LetterboxH - 20f));
+        caption = capRoot.gameObject.AddComponent<CanvasGroup>();
+        caption.alpha = 0f;
+        caption.blocksRaycasts = false;
+        var head = UiKit.Label(capRoot, "Head", "任務失敗", 40, FontStyle.Bold, new Color(1f, 0.35f, 0.28f));
+        UiKit.Anchor(head.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -4f), new Vector2(1600f, 50f));
+        string detail = string.IsNullOrEmpty(level.FailDetail) ? level.commission.client : level.FailDetail;
+        var sub = UiKit.Label(capRoot, "Detail", detail, 24, FontStyle.Normal, new Color(1f, 1f, 1f, 0.85f));
+        UiKit.Anchor(sub.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -56f), new Vector2(1600f, 40f));
+
+        // 運鏡結束後才出現的【查看診斷】
+        diagBtn = UiKit.Button(canvas.transform, "DiagBtn", "查看診斷", 32, new Color(0.75f, 0.2f, 0.16f, 1f));
+        UiKit.Anchor((RectTransform)diagBtn.transform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -20f), new Vector2(340f, 72f));
+        diagLabel = diagBtn.GetComponentInChildren<Text>();
+        diagGroup = diagBtn.gameObject.AddComponent<CanvasGroup>();
+        diagGroup.alpha = 0f;
+        diagBtn.onClick.AddListener(ToggleResult);
+        diagBtn.gameObject.SetActive(false);
+    }
+
+    void OnFailCinematicDone()
+    {
+        letterTarget = 0f;
+        capTarget = 0f;
+        diagTarget = 1f;
+        if (diagBtn != null) diagBtn.gameObject.SetActive(true);
+    }
+
+    void AnimateCinematicUi(float dt)
+    {
+        letter = Mathf.MoveTowards(letter, letterTarget, dt / 0.35f);
+        float h = LetterboxH * letter * letter * (3f - 2f * letter);
+        if (barTop != null) barTop.sizeDelta = new Vector2(0f, h);
+        if (barBot != null) barBot.sizeDelta = new Vector2(0f, h);
+        capAlpha = Mathf.MoveTowards(capAlpha, capTarget, dt / 0.4f);
+        if (caption != null) caption.alpha = capAlpha;
+        diagAlpha = Mathf.MoveTowards(diagAlpha, diagTarget, dt / 0.5f);
+        if (diagGroup != null) diagGroup.alpha = diagAlpha;
+    }
+
+    void ToggleResult()
+    {
+        if (resultPanel == null) BuildResult();
+        else resultPanel.SetActive(!resultPanel.activeSelf);
+        if (diagLabel != null) diagLabel.text = resultPanel.activeSelf ? "收起診斷" : "查看診斷";
+        if (diagBtn != null) diagBtn.transform.SetAsLastSibling();   // 按鈕要蓋在結算面板上面
+    }
+
     // ───────── 結算 ─────────
 
+    /// <summary>LevelRunner 結算時呼叫：成功直接跳結算；失敗先播運鏡，播完由玩家點【查看診斷】打開。</summary>
     public void ShowResult()
     {
-        if (resultPanel != null) return;
+        if (!level.Success && !failCine) { BeginFailCinematic(); return; }
+        if (resultPanel != null) { resultPanel.SetActive(true); return; }
+        BuildResult();
+    }
+
+    void BuildResult()
+    {
         var dim = UiKit.Panel(canvas.transform, "ResultDim", new Color(0f, 0f, 0f, 0.55f));
         UiKit.Stretch(dim.rectTransform);
         resultPanel = dim.gameObject;
 
         var p = UiKit.Panel(dim.rectTransform, "Result", new Color(0.95f, 0.94f, 0.90f, 0.98f));
-        UiKit.Anchor(p.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1100f, 860f));
+        UiKit.Anchor(p.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, failCine ? -40f : 0f), new Vector2(1100f, 860f));
         var pr = p.rectTransform;
         Color ink = new Color(0.15f, 0.15f, 0.15f);
 

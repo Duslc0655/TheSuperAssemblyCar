@@ -285,11 +285,47 @@ public class RoadRoute
         foreach (var q in lane) Push(q);
     }
 
+    /// <summary>生成車道點時順便檢查路燈、號誌桿、路牌、圍欄：擋到就把點往路中央推（最多 2.4 公尺）。</summary>
+    public static bool ClearanceCheck = true;
+    static readonly Collider[] clearBuf = new Collider[8];
+
+    Vector3 Clear(Vector3 q, Vector3 dir)
+    {
+        float groundY = q.y;
+        RaycastHit hit;
+        if (Physics.Raycast(q + Vector3.up * 2f, Vector3.down, out hit, 5f, ~0, QueryTriggerInteraction.Ignore)
+            && hit.collider.attachedRigidbody == null) groundY = hit.point.y;
+        Vector3 half = new Vector3(halfWidth + 0.3f, 0.5f, 1.5f);
+        Quaternion rot = Quaternion.LookRotation(dir, Vector3.up);
+        Vector3 left = -Vector3.Cross(Vector3.up, dir);   // 靠右行駛：左邊 = 路中央
+        Vector3 Base(Vector3 p) { p.y = groundY + 0.95f; return p; }
+
+        if (!Blocked(Base(q), half, rot)) return q;
+        for (float s = 0.3f; s <= 2.41f; s += 0.3f)
+        {
+            if (!Blocked(Base(q + left * s), half, rot)) return q + left * s;
+            if (s <= 1.2f && !Blocked(Base(q - left * s), half, rot)) return q - left * s;
+        }
+        return q;
+    }
+
+    static bool Blocked(Vector3 c, Vector3 half, Quaternion rot)
+    {
+        int n = Physics.OverlapBoxNonAlloc(c, half, clearBuf, rot, ~0, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < n; i++) if (clearBuf[i].attachedRigidbody == null) return true;
+        return false;
+    }
+
     // 加一個點；會往回折的點（彎太急、車道偏移後打結）丟掉，免得車子原地打轉
     int skipped;
     void Push(Vector3 q)
     {
         int n = pts.Count;
+        if (n >= 1 && ClearanceCheck)
+        {
+            Vector3 dir = q - pts[n - 1]; dir.y = 0f;
+            if (dir.sqrMagnitude > 0.04f) q = Clear(q, dir.normalized);
+        }
         if (n >= 1)
         {
             Vector3 d = q - pts[n - 1]; d.y = 0f;

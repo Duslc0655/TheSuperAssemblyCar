@@ -33,8 +33,10 @@ public class GridBuilder : MonoBehaviour
     public IEnumerable<KeyValuePair<Vector3Int, GameObject>> Blocks => blocks;
     public GameObject Ghost => ghost;
     public bool IsTestDriving => testDriving;
-    /// <summary>放零件前的檢查（尺寸紅框、主體上限）：回傳 null 表示可以放，否則回傳原因。</summary>
+    /// <summary>放零件前的檢查（尺寸紅框、主體上限、負荷上限）：回傳 null 表示可以放，否則回傳原因。</summary>
     public System.Func<Vector3Int, PartDef, string> placeCheck;
+    /// <summary>主體最多幾格（訂單給的上限）；0 或沒設定 = 不限。用來給超載時正確的提示。</summary>
+    public System.Func<int> bodyLimit;
 
     void Start()
     {
@@ -63,7 +65,7 @@ public class GridBuilder : MonoBehaviour
         if (testDriving) ToggleTestDrive();   // 先結束車廠裡的試駕，方塊擺回格子
         if (blocks.Count == 0) { error = "先放一些方塊"; return false; }
         VehicleStats st = CurrentStats();
-        if (st.Overloaded) { error = "超過負荷值（" + st.load.ToString("0.#") + " / " + st.loadCapacity.ToString("0.#") + "），加主體或拿掉零件"; return false; }
+        if (st.Overloaded) { error = OverloadMessage(st); return false; }
         var prof = CurrentProfile();
         if (prof.engines == 0) { error = "車子沒有引擎"; return false; }
         if (prof.wheels == 0) { error = "車子沒有輪胎"; return false; }
@@ -82,6 +84,16 @@ public class GridBuilder : MonoBehaviour
             bp.blocks.Add(new BlueprintBlock { x = kv.Key.x, y = kv.Key.y, z = kv.Key.z, part = d.type.ToString() });
         }
         return true;
+    }
+
+    /// <summary>超載的說明：主體已到訂單上限時，只能拿掉零件（不會再叫玩家加主體）。</summary>
+    string OverloadMessage(VehicleStats st)
+    {
+        string s = "超載：零件用掉負荷 " + st.load.ToString("0.#") + "，主體只撐得住 " + st.loadCapacity.ToString("0.#");
+        int lim = bodyLimit != null ? bodyLimit() : 0;
+        if (lim > 0 && CountOf(PartType.Body) >= lim)
+            return s + "（主體已到訂單上限 " + lim + " 格），請拿掉一些零件";
+        return s + "，請加主體或拿掉零件";
     }
 
     public void LoadBlueprint(CarBlueprint bp)
@@ -171,7 +183,10 @@ public class GridBuilder : MonoBehaviour
             else if (def.maxPerCar > 0 && CountOf(def.type) >= def.maxPerCar)
                 hint = def.displayName + " 一台車最多 " + def.maxPerCar + " 個";
             else
+            {
                 PlaceBlock(cell, def);
+                hint = "";
+            }
         }
     }
 
@@ -183,7 +198,7 @@ public class GridBuilder : MonoBehaviour
         {
             if (blocks.Count == 0) { hint = "先放一些方塊"; return; }
             VehicleStats st = CurrentStats();
-            if (st.Overloaded) { hint = "超過負荷值（" + st.load.ToString("0.#") + " / " + st.loadCapacity.ToString("0.#") + "），加主體或拿掉零件"; return; }
+            if (st.Overloaded) { hint = OverloadMessage(st); return; }
 
             savedLayout.Clear();
             foreach (var kv in blocks)
@@ -372,11 +387,18 @@ public class GridBuilder : MonoBehaviour
         GUI.Label(new Rect(x, y, w, 52), string.IsNullOrEmpty(tip) ? PartCatalog.All[selected].description : tip, lbl);
         y += 54f;
 
-        // 重量、負荷
+        // 重量、負荷（零件「用掉」負荷，只有主體「提供」負荷上限）
         VehicleStats st = CurrentStats();
         var prof = CurrentProfile();
         GUI.Label(new Rect(x, y, w, 20), "方塊 " + blocks.Count + "　重量 " + prof.mass.ToString("0.0"), lbl); y += 20f;
-        GUI.Label(new Rect(x, y, w, 20), "負荷 " + st.load.ToString("0.#") + " / " + st.loadCapacity.ToString("0.#") + (st.Overloaded ? "（超載）" : ""), st.Overloaded ? warn : lbl); y += 24f;
+        GUI.Label(new Rect(x, y, w, 20), "負荷 已用 " + st.load.ToString("0.#") + " / 上限 " + st.loadCapacity.ToString("0.#") + (st.Overloaded ? "（超載）" : ""), st.Overloaded ? warn : lbl); y += 20f;
+        int lim = bodyLimit != null ? bodyLimit() : 0;
+        if (lim > 0)
+        {
+            int bodies = CountOf(PartType.Body);
+            GUI.Label(new Rect(x, y, w, 20), "主體 " + bodies + " / " + lim + " 格（每格 +1 上限）", bodies >= lim ? warn : lbl); y += 20f;
+        }
+        y += 4f;
 
         // 物理參數（取捨）
         GUI.Label(new Rect(x, y, w, 20), "物理參數（城市裡的實際尺寸）", head); y += 22f;
@@ -413,8 +435,8 @@ public class GridBuilder : MonoBehaviour
         if (GUI.Button(new Rect(x, y, half, 30), "存檔", btn)) SaveCar();
         if (GUI.Button(new Rect(x + half + 4, y, half, 30), "讀檔", btn)) LoadCar();
         y += 34f;
-        GUI.Label(new Rect(x, y, w, 44), hint, lbl);
-        y += 46f;
+        GUI.Label(new Rect(x, y, w, 60), hint, lbl);
+        y += 62f;
 
         panelHeight = y + 10f;
         panelRect = new Rect(10 * sc, 10 * sc, PanelW * sc, y * sc);   // 螢幕座標（滑鼠判斷用）

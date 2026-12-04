@@ -59,6 +59,8 @@ public class TripMonitor : MonoBehaviour
     float lastSpikeLog = -10f;
     float graceTimer = 1.5f;   // 剛生成時車子會落地彈一下，不算
 
+    static PhysicsMaterial bodyMat;   // 被甩出去的乘客：有摩擦、幾乎不彈，倒下去就躺著
+
     public void Setup(LevelRunner lv)
     {
         level = lv;
@@ -195,7 +197,7 @@ public class TripMonitor : MonoBehaviour
             FlipTimer += dt;
             if (FlipTimer > 1.2f && car.IsFlippedNow)
             {
-                foreach (var r in riders) Throw(r.visual);
+                foreach (var r in riders) ThrowPassenger(r.visual);
                 level.Finish(false, FailKind.Flipped, "車身傾斜 " + tilt.ToString("0") + " 度，翻車了");
             }
             return;
@@ -226,7 +228,7 @@ public class TripMonitor : MonoBehaviour
             r.comfort = Mathf.Max(0f, r.comfort);
             if (r.seat != null && PassengerGSlow > r.spec.ejectG)
             {
-                Throw(r.visual);
+                ThrowPassenger(r.visual);
                 level.Finish(false, FailKind.PassengerEjected, r.spec.name + " 承受 " + PassengerGSlow.ToString("0.00") + " G，超過耐受 " + r.spec.ejectG.ToString("0.0") + " G，被甩出車外");
                 return;
             }
@@ -302,6 +304,7 @@ public class TripMonitor : MonoBehaviour
         return "other";
     }
 
+    // 貨物：方塊碰撞體剛好就是貨物的形狀
     void Throw(GameObject g)
     {
         if (g == null) return;
@@ -314,5 +317,71 @@ public class TripMonitor : MonoBehaviour
         Vector3 v = body != null ? body.linearVelocity : Vector3.zero;
         rb.linearVelocity = v + Vector3.up * 3f + Random.insideUnitSphere * 1.5f;
         rb.angularVelocity = Random.insideUnitSphere * 6f;
+    }
+
+    // 乘客：以前用方塊碰撞體，只包到身體中間一段、底部又是平的，重心在正中間 → 落地會晃回來站好（不倒翁）。
+    // 現在身體用整支膠囊、頭用球；兩端是圓的站不住，重心偏上半身，會像真的人一樣倒下去躺著。
+    void ThrowPassenger(GameObject g)
+    {
+        if (g == null || g.GetComponent<Rigidbody>() != null) return;
+        g.transform.SetParent(null, true);
+
+        if (bodyMat == null)
+        {
+            bodyMat = new PhysicsMaterial("PassengerBody")
+            {
+                dynamicFriction = 0.7f,
+                staticFriction = 0.8f,
+                bounciness = 0.05f,
+                frictionCombine = PhysicsMaterialCombine.Maximum,
+                bounceCombine = PhysicsMaterialCombine.Minimum,
+            };
+        }
+
+        // 身體：跟膠囊模型一樣大（Unity 膠囊模型本身是半徑 0.5、高 2）
+        var cap = g.AddComponent<CapsuleCollider>();
+        cap.direction = 1;
+        cap.radius = 0.5f;
+        cap.height = 2f;
+        cap.center = Vector3.zero;
+        cap.sharedMaterial = bodyMat;
+
+        // 頭
+        var head = g.transform.Find("Head");
+        if (head != null)
+        {
+            var sc = head.gameObject.AddComponent<SphereCollider>();
+            sc.radius = 0.5f;
+            sc.sharedMaterial = bodyMat;
+        }
+
+        var rb = g.AddComponent<Rigidbody>();
+        rb.mass = 0.6f;
+        rb.linearDamping = 0.05f;
+        rb.angularDamping = 0.4f;   // 倒下後滾一下就停，不會一直轉
+        rb.interpolation = RigidbodyInterpolation.Interpolate;
+        rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+        // 重心放在胸口：身體半高的 40% 處（頭重腳輕），再往前偏一點，倒下去不會剛好平衡
+        // （centerOfMass 是公尺，不吃縮放，所以用實際大小換算；城市裡人偶有縮小）
+        Vector3 s = g.transform.lossyScale;
+        rb.centerOfMass = new Vector3(0f, 0.4f * s.y, 0.15f * s.z);
+
+        // 剛甩出來時還跟車子疊在一起：先忽略跟自己車子的碰撞 0.4 秒，免得被車身擠飛或卡住
+        var car = level.Car;
+        if (car != null) StartCoroutine(IgnoreCarBriefly(g, car.transform, 0.4f));
+
+        var body = car != null ? car.MainBody : null;
+        Vector3 v = body != null ? body.linearVelocity : Vector3.zero;
+        rb.linearVelocity = v + Vector3.up * 3f + Random.insideUnitSphere * 1.5f;
+        rb.angularVelocity = Random.insideUnitSphere * 6f;
+    }
+
+    System.Collections.IEnumerator IgnoreCarBriefly(GameObject person, Transform carRoot, float seconds)
+    {
+        var mine = person.GetComponentsInChildren<Collider>();
+        var theirs = carRoot.GetComponentsInChildren<Collider>();
+        foreach (var a in mine) foreach (var b in theirs) if (a != null && b != null) Physics.IgnoreCollision(a, b, true);
+        yield return new WaitForSeconds(seconds);   // 遊戲時間：慢動作時也跟著變慢
+        foreach (var a in mine) foreach (var b in theirs) if (a != null && b != null) Physics.IgnoreCollision(a, b, false);
     }
 }

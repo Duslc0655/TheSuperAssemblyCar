@@ -32,6 +32,12 @@ public class RoadDriver : MonoBehaviour
     public float senseInterval = 0.1f;
     public float senseRange = 45f;
     public float junctionPatience = 15f;    // 在路口等超過這麼久就硬闖，避免卡死
+    [Header("避障 / 脫困")]
+    public float lookaheadGain = 0.45f;     // 前視距離 = 速度 × 這個 + 2.5，越小越貼車道、越不切彎
+    public float lookaheadMax = 9f;
+    public float whiskerSteer = 0.35f;      // 兩側探測到牆、柱子時往反方向修正的最大轉向量
+    public float stuckBeforeReverse = 2.5f; // 停住超過幾秒（不是在等路口）就倒車脫困
+    public float reverseTime = 1.3f;
     public bool debugDraw = false;
 
     public RoadRoute Route => route;
@@ -46,6 +52,10 @@ public class RoadDriver : MonoBehaviour
     float gap = float.MaxValue;
     float leaderSpeed;
     float waitTimer;
+    float avoidSteer;          // 兩側探測的修正量
+    float wallGap = float.MaxValue;   // 正前方（沿行進方向）靜態障礙的距離
+    float reverseTimer, reverseCooldown;
+    float stuckClock;          // 給倒車判斷用，不會因為倒車而歸零
     readonly System.Collections.Generic.List<int> held = new System.Collections.Generic.List<int>();
     readonly Collider[] buf = new Collider[12];
 
@@ -124,7 +134,7 @@ public class RoadDriver : MonoBehaviour
         float topMs = Mathf.Max(0.5f, limit / 3.6f * speedFactor);
 
         // 1) 目標點（前視距離隨速度變大）
-        float ld = Mathf.Max(4f, v * 0.9f + 3f);
+        float ld = Mathf.Clamp(v * lookaheadGain + 2.5f, 3f, lookaheadMax);
         for (int k = 0; k < 6; k++)
         {
             Vector3 d = route.Point(targetIndex) - pos; d.y = 0;
@@ -140,17 +150,21 @@ public class RoadDriver : MonoBehaviour
         float steerDeg = Mathf.Atan(2f * profile.wheelbase * Mathf.Sin(alpha) / dist) * Mathf.Rad2Deg;
         float effMax = profile.maxSteerDeg * Mathf.Lerp(1f, profile.highSpeedSteerFactor, Mathf.Clamp01(Mathf.Abs(v) / Mathf.Max(1f, profile.maxSpeedKmh / 3.6f)));
         float steer = Mathf.Clamp(steerDeg / Mathf.Max(1f, effMax), -1f, 1f);
+        steer = Mathf.Clamp(steer + avoidSteer, -1f, 1f);
 
         // 3) 期望速度：速限、眼前的彎、前方路線上的彎（提早減速）
         float kappaNow = 2f * Mathf.Abs(Mathf.Sin(alpha)) / dist;
         float v0 = Mathf.Min(topMs, Mathf.Sqrt(maxLateralAccel / Mathf.Max(kappaNow, 1e-3f)));
-        v0 = Mathf.Min(v0, CurveLimitAhead(pos, v));
+        float curveLim = CurveLimitAhead(pos, v);
+        bool curveBound = curveLim < v0;
+        v0 = Mathf.Min(v0, curveLim);
         v0 = Mathf.Max(Mathf.Min(2f, topMs), v0);
 
         // 4) 感測前方的車
         senseTimer -= dt;
-        if (senseTimer <= 0f) { senseTimer = senseInterval; Sense(body, v); }
+        if (senseTimer <= 0f) { senseTimer = senseInterval; Sense(body, v); SenseStatic(body, pos, to / dist, v); }
         float g = gap, lv = leaderSpeed;
+        if (wallGap < g) { g = wallGap; lv = 0f; }
 
         // 5) 路口通行權
         float stopGap = JunctionGap(pos, v);
@@ -167,14 +181,32 @@ public class RoadDriver : MonoBehaviour
             float sStar = minGap + Mathf.Max(0f, v * timeHeadway + v * dv / (2f * Mathf.Sqrt(aMax * b)));
             inter = Mathf.Pow(sStar / Mathf.Max(g, 0.1f), 2f);
         }
-        float acc = Mathf.Max(aMax * free, -comfortDecel) - aMax * inter;
+        // 只是要降到速限就溫和減速；是為了過前面的彎就照真的需要煞，不然會帶太快的速度進彎
+        float acc = Mathf.Max(aMax * free, curveBound ? -profile.brake * 0.6f : -comfortDecel) - aMax * inter;
 
         float throttle = acc > 0f ? Mathf.Clamp01(acc / aMax) : 0f;
         float brake = acc < 0f ? Mathf.Clamp01(-acc / profile.brake) : 0f;
         if (g < 0.8f && v < 0.5f) { throttle = 0f; brake = 1f; }
-        ctrl.SetInput(throttle, steer, brake, false);
 
-        StuckTime = (Mathf.Abs(v) < 0.4f && !WaitingAtJunction) ? StuckTime + dt : 0f;
+        // 7) 脫困：卡在牆邊/柱子/車頭歪掉，就打反方向倒車一下再走
+        bool stopped = Mathf.Abs(v) < 0.4f && !WaitingAtJunction;
+        stuckClock = stopped || reverseTimer > 0f ? stuckClock + dt : 0f;
+        if (reverseCooldown > 0f) reverseCooldown -= dt;
+        bool blockedByCar = gap < 4f;   // 前面是車就乖乖等（塞車），不倒車
+        if (reverseTimer <= 0f && reverseCooldown <= 0f && stuckClock > stuckBeforeReverse && !blockedByCar)
+            reverseTimer = reverseTime;
+        if (reverseTimer > 0f)
+        {
+            reverseTimer -= dt;
+            if (reverseTimer <= 0f) reverseCooldown = 1.5f;
+            // 倒車時方向盤反打，車頭才會轉向目標
+            float rs = Mathf.Abs(alpha) > 0.05f ? -Mathf.Sign(alpha) : 0f;
+            ctrl.SetInput(-0.6f, rs, 0f, false);
+        }
+        else ctrl.SetInput(throttle, steer, brake, false);
+
+        // 給 CityTraffic 判斷要不要回收：停住（含倒車脫困中）累計的時間
+        StuckTime = stuckClock;
     }
 
     float ForwardSpeed(Transform body)
@@ -257,6 +289,52 @@ public class RoadDriver : MonoBehaviour
     }
 
     static float Flat(Vector3 v) { v.y = 0f; return v.magnitude; }
+
+    // 用射線找沒有剛體的東西（牆、路燈、柱子、圍欄）：兩側的用來往反方向修，正前方的當成要停的障礙
+    static readonly RaycastHit[] rayBuf = new RaycastHit[8];
+    void SenseStatic(Transform body, Vector3 pos, Vector3 pathDir, float v)
+    {
+        avoidSteer = 0f; wallGap = float.MaxValue;
+        Vector3 fwd = body.forward; fwd.y = 0f; fwd.Normalize();
+        Vector3 right = Vector3.Cross(Vector3.up, fwd);
+        float hw = profile.size.x * 0.5f;
+        Vector3 front = pos + fwd * (profile.size.z * 0.5f - 0.1f);
+        float sideLen = Mathf.Clamp(v * 0.6f + 2f, 2f, 6f);
+
+        float dl = StaticRay(front - right * hw, Quaternion.AngleAxis(-22f, Vector3.up) * pathDir, sideLen);
+        float dr = StaticRay(front + right * hw, Quaternion.AngleAxis(22f, Vector3.up) * pathDir, sideLen);
+        float pushL = dl < sideLen ? 1f - dl / sideLen : 0f;   // 左邊有東西 → 往右
+        float pushR = dr < sideLen ? 1f - dr / sideLen : 0f;
+        avoidSteer = Mathf.Clamp(pushL - pushR, -1f, 1f) * whiskerSteer;
+
+        // 正前方：車頭左右兩條沿著路線方向的射線，都只看近距離，免得路口對面的牆讓車子提早停
+        float fLen = Mathf.Clamp(v * 0.8f + 2.5f, 2.5f, 9f);
+        float c1 = StaticRay(front - right * (hw * 0.8f), pathDir, fLen);
+        float c2 = StaticRay(front + right * (hw * 0.8f), pathDir, fLen);
+        float c = Mathf.Min(c1, c2);
+        if (c < fLen) wallGap = Mathf.Max(0f, c - 0.3f);
+        if (debugDraw)
+        {
+            Debug.DrawRay(front - right * hw, Quaternion.AngleAxis(-22f, Vector3.up) * pathDir * Mathf.Min(dl, sideLen), dl < sideLen ? Color.magenta : Color.gray, senseInterval);
+            Debug.DrawRay(front + right * hw, Quaternion.AngleAxis(22f, Vector3.up) * pathDir * Mathf.Min(dr, sideLen), dr < sideLen ? Color.magenta : Color.gray, senseInterval);
+        }
+    }
+
+    float StaticRay(Vector3 origin, Vector3 dir, float len)
+    {
+        origin.y += profile.size.y * 0.1f;   // 車體中心略高，避開路緣和地面
+        int n = Physics.RaycastNonAlloc(origin, dir, rayBuf, len, ~0, QueryTriggerInteraction.Ignore);
+        float best = float.MaxValue;
+        for (int i = 0; i < n; i++)
+        {
+            var h = rayBuf[i];
+            if (h.collider.attachedRigidbody != null) continue;      // 車子交給 Sense()
+            if (h.normal.y > 0.6f) continue;                        // 地面、坡道
+            if (h.collider.transform.IsChildOf(transform)) continue;
+            if (h.distance < best) best = h.distance;
+        }
+        return best;
+    }
 
     // 沿路線往前掃，只把有剛體的東西（車子、方塊車）當成障礙
     void Sense(Transform body, float v)

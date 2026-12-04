@@ -5,6 +5,8 @@ using UnityEngine.UI;
 // 顧客訂單：一格一格的 NPC，點開看訂單詳情，按「開始組裝」接單並打開隊友的 GridBuilder。
 // 組裝時依目前訂單的車型顯示尺寸紅框（SizeLimitFrame）；紅框外不能放零件，超出也不能出發實測。
 // 組裝時右側選單下方顯示訂單檢查表（主體上限、必須條件、性能目標、需求符合度）；主體到上限就不能再放。
+// 負荷：零件「用掉」負荷、主體「提供」負荷上限（每格 +1），所以訂單的主體上限 = 這台車最多能撐的負荷；
+// 放零件時如果會超過這個數字就直接擋下來，避免卡在「主體不能再放、又超載不能出發」。
 public class FactoryMenu : MonoBehaviour
 {
     public float cameraMaxDistance = 14f;   // 讓攝影機不要拉出廠房外
@@ -51,13 +53,22 @@ public class FactoryMenu : MonoBehaviour
         if (builder != null)
         {
             builder.enabled = false;
-            // 紅框外不能放零件；主體到訂單上限就不能再放
+            builder.bodyLimit = () => OrderBook.Current != null ? OrderBook.Current.maxBody : 0;
+            // 紅框外不能放零件；主體到訂單上限就不能再放；零件負荷超過訂單能撐的上限也不能放
             builder.placeCheck = (cell, def) =>
             {
                 var o = OrderBook.Current;
                 if (!SizeLimitFrame.InBounds(cell, VehicleClasses.Limit(o.vehicleClass))) return "紅框外不能放零件";
                 if (def != null && def.type == PartType.Body && o.maxBody > 0 && CountBodies() >= o.maxBody)
                     return "主體已達訂單上限（" + o.maxBody + " 格）";
+                if (def != null && def.load > 0f && o.maxBody > 0)
+                {
+                    float cap = o.maxBody * BodyCapacity();
+                    float used = CurrentLoad();
+                    if (used + def.load > cap + 0.001f)
+                        return def.displayName + " 要用 " + def.load.ToString("0.#") + " 負荷，已用 " + used.ToString("0.#")
+                             + "，這張訂單最多只撐得住 " + cap.ToString("0.#") + "（主體上限 " + o.maxBody + " 格）；先拿掉別的零件";
+                }
                 return null;
             };
         }
@@ -319,6 +330,26 @@ public class FactoryMenu : MonoBehaviour
             if (info != null && info.def != null && info.def.type == PartType.Body) n++;
         }
         return n;
+    }
+
+    /// <summary>目前車上零件一共用掉多少負荷。</summary>
+    float CurrentLoad()
+    {
+        float s = 0f;
+        if (builder == null) return 0f;
+        foreach (var kv in builder.Blocks)
+        {
+            var info = kv.Value != null ? kv.Value.GetComponent<BlockInfo>() : null;
+            if (info != null && info.def != null) s += info.def.load;
+        }
+        return s;
+    }
+
+    /// <summary>每格主體提供多少負荷上限（照零件表，現在是 1）。</summary>
+    static float BodyCapacity()
+    {
+        var b = PartCatalog.Find(PartType.Body);
+        return b != null ? b.loadCapacity : 1f;
     }
 
     static bool CheckBody(CarBlueprint bp, out string err)

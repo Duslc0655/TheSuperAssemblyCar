@@ -344,6 +344,75 @@ public class GridBuilder : MonoBehaviour
 
     // ───────────────────────── 介面 ─────────────────────────
 
+    // 零件清單：圖示格子（3 欄）。圖示在 Assets/CarGearImage，對照表是 Resources/PartIconSet。
+    // 鎖住的零件：圖示變暗＋紅字「[鎖] N 點」；選中的：綠框。
+    const int GridCols = 3;
+    const float CellH = 86f;
+    GUIStyle cellStyle, nameStyle, keyStyle, lockStyle;
+
+    float DrawPartGrid(float x, float y, float w)
+    {
+        if (cellStyle == null)
+        {
+            cellStyle = new GUIStyle(GUI.skin.button);
+            nameStyle = new GUIStyle(GUI.skin.label) { fontSize = 13, alignment = TextAnchor.MiddleCenter, clipping = TextClipping.Overflow };
+            nameStyle.normal.textColor = Color.white;
+            keyStyle = new GUIStyle(GUI.skin.label) { fontSize = 11, alignment = TextAnchor.UpperLeft };
+            keyStyle.normal.textColor = new Color(1f, 1f, 1f, 0.55f);
+            lockStyle = new GUIStyle(GUI.skin.label) { fontSize = 12, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, clipping = TextClipping.Overflow };
+            lockStyle.normal.textColor = new Color(0.92f, 0.32f, 0.30f);
+        }
+
+        float cw = (w - Gap * (GridCols - 1)) / GridCols;
+        Color oldBg = GUI.backgroundColor, oldCol = GUI.color;
+        int n = PartCatalog.All.Length;
+        for (int i = 0; i < n; i++)
+        {
+            var d = PartCatalog.All[i];
+            bool unlocked = PlayerProgress.IsUnlocked(d);
+            int col = i % GridCols, row = i / GridCols;
+            Rect cell = new Rect(x + col * (cw + Gap), y + row * (CellH + Gap), cw, CellH);
+
+            // 底（也負責點擊和滑鼠提示）
+            GUI.backgroundColor = i == selected ? new Color(0.45f, 1f, 0.5f) : unlocked ? new Color(0.85f, 0.85f, 0.9f) : new Color(0.45f, 0.45f, 0.5f);
+            if (GUI.Button(cell, new GUIContent("", d.description), cellStyle)) Select(i);
+            GUI.backgroundColor = oldBg;
+
+            // 圖示
+            Rect iconR = new Rect(cell.x + 6f, cell.y + 4f, cell.width - 12f, CellH - 26f);
+            Texture2D tex = PartIconSet.Get(d.type);
+            if (tex != null)
+            {
+                GUI.color = unlocked ? Color.white : new Color(0.38f, 0.38f, 0.42f, 0.9f);
+                GUI.DrawTexture(iconR, tex, ScaleMode.ScaleToFit, true);
+                GUI.color = oldCol;
+            }
+
+            // 快捷鍵、名稱
+            string key = i < 9 ? (i + 1).ToString() : i == 9 ? "0" : "";
+            if (key.Length > 0) GUI.Label(new Rect(cell.x + 4f, cell.y + 2f, 20f, 16f), key, keyStyle);
+            GUI.Label(new Rect(cell.x, cell.yMax - 22f, cell.width, 20f), d.displayName, nameStyle);
+
+            // 鎖住：紅字點數壓在圖示下半
+            if (!unlocked)
+                GUI.Label(new Rect(cell.x, iconR.center.y - 2f, cell.width, 20f), "[鎖] " + d.unlockCost + " 點", lockStyle);
+
+            // 選中：綠色外框
+            if (i == selected)
+            {
+                GUI.color = new Color(0.4f, 1f, 0.45f);
+                float b = 2f;
+                GUI.DrawTexture(new Rect(cell.x, cell.y, cell.width, b), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(cell.x, cell.yMax - b, cell.width, b), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(cell.x, cell.y, b, cell.height), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(cell.xMax - b, cell.y, b, cell.height), Texture2D.whiteTexture);
+                GUI.color = oldCol;
+            }
+        }
+        int rows = (n + GridCols - 1) / GridCols;
+        return y + rows * (CellH + Gap) + 2f;
+    }
+
     void OnGUI()
     {
         var btn = new GUIStyle(GUI.skin.button) { fontSize = 15, alignment = TextAnchor.MiddleLeft };
@@ -369,19 +438,7 @@ public class GridBuilder : MonoBehaviour
         float x = 20f, w = PanelW - 20f, y = 18f;
 
         GUI.Label(new Rect(x, y, w, 22), "零件　　　點數 " + PlayerProgress.Points, head); y += 24f;
-        Color old = GUI.backgroundColor;
-        for (int i = 0; i < PartCatalog.All.Length; i++)
-        {
-            var d = PartCatalog.All[i];
-            bool unlocked = PlayerProgress.IsUnlocked(d);
-            string key = i < 9 ? (i + 1).ToString() : i == 9 ? "0" : " ";
-            string label = key + "  " + d.displayName + (unlocked ? "" : "　[鎖] " + d.unlockCost + " 點");
-            GUI.backgroundColor = i == selected ? Color.green : unlocked ? Color.white : new Color(0.55f, 0.55f, 0.6f);
-            Rect r = new Rect(x, y, w, BtnH);
-            if (GUI.Button(r, new GUIContent(label, d.description), btn)) Select(i);
-            y += BtnH + Gap;
-        }
-        GUI.backgroundColor = old;
+        y = DrawPartGrid(x, y, w);
         // 滑鼠停在零件上：顯示說明
         string tip = GUI.tooltip;
         GUI.Label(new Rect(x, y, w, 52), string.IsNullOrEmpty(tip) ? PartCatalog.All[selected].description : tip, lbl);

@@ -31,16 +31,40 @@ public static class PartFactory
         return m;
     }
 
-    public static GameObject Create(PartDef def, float cellSize)
+    public static GameObject Create(PartDef def, float cellSize) { return Create(def, cellSize, def.Footprint); }
+
+    /// <summary>size = 佔幾格（薄板照方向）。根物件在這幾格的正中央，碰撞剛好包住這幾格。</summary>
+    public static GameObject Create(PartDef def, float cellSize, Vector3Int size)
     {
         GameObject root = new GameObject(def.displayName);
         BoxCollider box = root.AddComponent<BoxCollider>();
-        box.size = Vector3.one * cellSize;
-        root.AddComponent<BlockInfo>().def = def;
+        box.size = new Vector3(size.x, size.y, size.z) * cellSize;
+        var info = root.AddComponent<BlockInfo>();
+        info.def = def;
+        info.cellSize = cellSize;
+        info.size = size;
 
+        // 薄板：倒角的車漆方塊（裝到車上後 CarShell 會重畫，跟旁邊的車身連在一起）
+        if (def.IsBodyPiece)
+        {
+            var holder = new GameObject("Visual").transform;
+            holder.SetParent(root.transform, false);
+            holder.localScale = Vector3.one * cellSize;
+            var piece = new GameObject(def.type.ToString());
+            piece.transform.SetParent(holder, false);
+            piece.AddComponent<MeshFilter>().sharedMesh = CarShell.PieceMesh(new Vector3(size.x, size.y, size.z), Vector3.zero);
+            piece.AddComponent<MeshRenderer>().sharedMaterial = CarShell.PaintMaterial;
+            root.AddComponent<PartVisual>().Capture(true);
+            return root;
+        }
+
+        // 主體、輪胎是 2×2×2：模型做在 1×1×1 裡，放大 2 倍；
+        // 座椅（1×2×1）、引擎（2×1×2）這種不是正方體的：模型直接照實際格數做（1 單位 = 1 格），只乘格子大小
+        bool cubic = size.x == size.y && size.y == size.z;
+        float vis = cubic ? cellSize * size.x : cellSize;
         GameObject model = UseModels ? FindModel(def.type) : null;
-        if (model != null) CreateModelVisual(root.transform, def, model, cellSize);
-        else CreatePrimitiveVisual(root.transform, def, cellSize);
+        if (model != null) CreateModelVisual(root.transform, def, model, vis);
+        else CreatePrimitiveVisual(root.transform, def, vis);
 
         root.AddComponent<PartVisual>().Capture(model != null);
         return root;

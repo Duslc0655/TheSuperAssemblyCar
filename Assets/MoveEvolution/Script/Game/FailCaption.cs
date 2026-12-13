@@ -153,6 +153,7 @@ public class FailCaption : MonoBehaviour
         {
             // 大標：直接講發生什麼事（好笑的交給下面那句吐槽）
             case FailKind.PassengerEjected: return (flyerName ?? "乘客") + " 被甩出車外";
+            case FailKind.PassengerInjured: return WhoHurt() + " 受傷了";
             case FailKind.CargoLost: return (flyerName ?? FirstCargo) + " 飛出車外";
             case FailKind.PassengerComfort: return WhoFailed() + " 舒適度歸零";
             case FailKind.CargoBroken: return FirstCargoFailed() + " 被震壞了";
@@ -175,9 +176,16 @@ public class FailCaption : MonoBehaviour
                 l.Add((flyerName ?? "乘客") + "：「我只是想坐車，不是想飛。」");
                 l.Add("這台車附贈免費彈射座椅");
                 break;
+            case FailKind.PassengerInjured:
+                l.Add("急煞的時候，臉比車子先停下來");
+                l.Add(WhoHurt() + "：「下次我自己帶安全帽。」");
+                l.Add("怪天鎮急診室：「又是你們？」");
+                if (TestDriveSession.Blueprint == null || TestDriveSession.Blueprint.equip == null || !TestDriveSession.Blueprint.equip.airbag)
+                    l.Add("安全氣囊：「我很便宜的。」");
+                break;
             case FailKind.CargoLost:
                 l.Add("比車子還早到目的地");
-                l.Add("固定網：「早就叫你裝我了。」");
+                l.Add("「固定」配備：「早就叫你裝我了。」");
                 l.Add("貨物決定自己走");
                 break;
             case FailKind.PassengerComfort:
@@ -188,11 +196,11 @@ public class FailCaption : MonoBehaviour
             case FailKind.CargoBroken:
                 l.Add(FirstCargoFailed().Contains("蛋") ? "今天晚餐改吃炒蛋" : "震到連形狀都認不出來");
                 l.Add("坑洞路一個也沒放過");
-                l.Add("避震懸吊：「我在零件櫃裡等你。」");
+                l.Add("懸吊：「我在配備欄裡等你。」");
                 break;
             case FailKind.CargoWet:
                 l.Add("怪天鎮的雨從來不遲到");
-                l.Add("防雨棚：「我就在旁邊，你沒選我。」");
+                l.Add("車頂：「我就在零件欄，你沒選我。」");
                 l.Add("現在可以直接拿來泡茶");
                 break;
             case FailKind.Flipped:
@@ -218,6 +226,15 @@ public class FailCaption : MonoBehaviour
     }
 
     // 舒適度最低的那一位
+    string WhoHurt()
+    {
+        var m = level.Monitor;
+        if (m == null || m.riders.Count == 0) return Client;
+        var w = m.riders[0];
+        foreach (var r in m.riders) if (r.hurt > w.hurt) w = r;
+        return w.spec.name;
+    }
+
     string WhoFailed()
     {
         var m = level.Monitor;

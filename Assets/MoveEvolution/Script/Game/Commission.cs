@@ -94,7 +94,7 @@ public class Commission
         sb.AppendLine(OrderText.Requirements(Order));
         sb.AppendLine("<b>身體條件</b>　" + bodyNote);
         foreach (var p in passengers)
-            sb.AppendLine("　・" + p.name + "：耐受 " + p.comfortG.ToString("0.00") + " G，瞬間 " + p.ejectG.ToString("0.0") + " G 會被甩出");
+            sb.AppendLine("　・" + p.name + "：耐受 " + p.comfortG.ToString("0.00") + " G，瞬間 " + p.ejectG.ToString("0.0") + " G 會受傷");
         sb.Append("<b>載物</b>　");
         for (int i = 0; i < cargo.Count; i++)
         {

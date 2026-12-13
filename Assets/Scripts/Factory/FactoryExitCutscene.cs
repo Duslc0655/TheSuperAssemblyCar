@@ -142,7 +142,7 @@ public class FactoryExitCutscene : MonoBehaviour
         foreach (var info in car.GetComponentsInChildren<BlockInfo>(true))
             if (info.def != null && info.def.type == PartType.Wheel && info.transform.childCount > 0)
                 wheelVisuals.Add(info.transform.GetChild(0));
-        wheelRadius = Mathf.Max(0.05f, 0.5f * cellSize * wheelScale);
+        wheelRadius = Mathf.Max(0.05f, 0.5f * cellSize * 2f * wheelScale);   // 輪胎佔 2×2×2 格
 
         // 固定鏡頭
         oldFov = cam.fieldOfView;

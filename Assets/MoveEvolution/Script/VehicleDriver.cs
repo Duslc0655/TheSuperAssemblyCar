@@ -59,7 +59,7 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
         get
         {
             if (!IsOperational) return 0f;
-            float radius = 0.5f * cellSize * wheelScale * avgWheelMul;
+            float radius = 0.5f * cellSize * wheelCells * wheelScale * avgWheelMul;
             return topSpeed * Mathf.Deg2Rad * radius * 3.6f;
         }
     }
@@ -125,6 +125,7 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
     bool inHandbrake;
     float cellSize = 1f;
     float avgWheelMul = 1f;
+    float wheelCells = 2f;   // 輪胎直徑佔幾格（半格網格是 2）
 
     static readonly Vector3Int[] Dirs =
     {
@@ -152,9 +153,10 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
                 wheelMulSum += info.def.WheelRadiusMul; wheelCount++;
                 minWheelZ = Mathf.Min(minWheelZ, kv.Key.z);
                 maxWheelZ = Mathf.Max(maxWheelZ, kv.Key.z);
+                wheelCells = info.size.y;
                 continue;
             }
-            solids[kv.Key] = info;
+            foreach (var c in info.Cells()) solids[c] = info;   // 多格零件：每一格都記
             solidList.Add(info);
         }
         if (solidList.Count == 0) { Error = "至少要有一個非輪胎的方塊"; return false; }
@@ -162,12 +164,12 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
         // 至少前後兩排輪胎，最前面那一排才是轉向輪
         bool hasFrontAxle = maxWheelZ > minWheelZ;
 
-        BoxCollider firstBox = solidList[0].GetComponent<BoxCollider>();
-        if (firstBox != null) cellSize = firstBox.size.x;
+        // 格子大小記在 BlockInfo（車身零件的碰撞比一格小，不能用碰撞大小推算）
+        if (solidList[0].cellSize > 0f) cellSize = solidList[0].cellSize;
 
         avgWheelMul = wheelCount > 0 ? wheelMulSum / wheelCount : 1f;
         // 大輪胎比一格還大，要多抬高一點，不然一生成就卡進地面
-        float extraLift = Mathf.Max(0f, 0.5f * cellSize * wheelScale * maxWheelR - 0.5f * cellSize);
+        float extraLift = Mathf.Max(0f, 0.5f * cellSize * wheelCells * (wheelScale * maxWheelR - 1f));
         foreach (var go in blocks.Values) go.transform.position += Vector3.up * (liftHeight + extraLift);
 
         // 非輪胎方塊：相連的算同一群，每一群一個剛體
@@ -225,7 +227,7 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
     static List<List<BlockInfo>> FindComponents(List<BlockInfo> list)
     {
         var lookup = new Dictionary<Vector3Int, BlockInfo>();
-        foreach (var b in list) lookup[b.cell] = b;
+        foreach (var b in list) foreach (var c in b.Cells()) lookup[c] = b;
 
         var visited = new HashSet<BlockInfo>();
         var result = new List<List<BlockInfo>>();
@@ -240,12 +242,13 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
             {
                 BlockInfo cur = queue.Dequeue();
                 comp.Add(cur);
-                foreach (var d in Dirs)
-                {
-                    BlockInfo n;
-                    if (lookup.TryGetValue(cur.cell + d, out n) && visited.Add(n))
-                        queue.Enqueue(n);
-                }
+                foreach (var c in cur.Cells())
+                    foreach (var d in Dirs)
+                    {
+                        BlockInfo n;
+                        if (lookup.TryGetValue(c + d, out n) && n != cur && visited.Add(n))
+                            queue.Enqueue(n);
+                    }
             }
             result.Add(comp);
         }
@@ -330,13 +333,13 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
         Bounds result = new Bounds(Vector3.zero, Vector3.zero);
         foreach (var b in mainChunk.blocks)
         {
-            Bounds one = new Bounds(t.InverseTransformPoint(b.transform.position), Vector3.one * cellSize);
+            Bounds one = new Bounds(t.InverseTransformPoint(b.transform.position), new Vector3(b.size.x, b.size.y, b.size.z) * cellSize);
             if (first) { result = one; first = false; } else result.Encapsulate(one);
         }
         foreach (var w in wheels)
         {
             if (!IsDriving(w)) continue;
-            Bounds one = new Bounds(t.InverseTransformPoint(w.info.transform.position), Vector3.one * cellSize);
+            Bounds one = new Bounds(t.InverseTransformPoint(w.info.transform.position), new Vector3(w.info.size.x, w.info.size.y, w.info.size.z) * cellSize);
             if (first) { result = one; first = false; } else result.Encapsulate(one);
         }
         cachedBounds = result;
@@ -346,12 +349,13 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
 
     bool HasNeighborIn(Wheel w, VehicleChunk chunk)
     {
-        foreach (var d in Dirs)
-        {
-            BlockInfo n;
-            if (solids.TryGetValue(w.info.cell + d, out n) && !n.broken && n.chunk == chunk)
-                return true;
-        }
+        foreach (var c in w.info.Cells())
+            foreach (var d in Dirs)
+            {
+                BlockInfo n;
+                if (solids.TryGetValue(c + d, out n) && !n.broken && n.chunk == chunk)
+                    return true;
+            }
         return false;
     }
 
@@ -364,13 +368,14 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
 
             VehicleChunk best = null;
             float bestMass = -1f;
-            foreach (var d in Dirs)
-            {
-                BlockInfo n;
-                if (!solids.TryGetValue(w.info.cell + d, out n)) continue;
-                if (n.broken || n.chunk == null) continue;
-                if (n.chunk.rb.mass > bestMass) { bestMass = n.chunk.rb.mass; best = n.chunk; }
-            }
+            foreach (var c in w.info.Cells())
+                foreach (var d in Dirs)
+                {
+                    BlockInfo n;
+                    if (!solids.TryGetValue(c + d, out n)) continue;
+                    if (n.broken || n.chunk == null) continue;
+                    if (n.chunk.rb.mass > bestMass) { bestMass = n.chunk.rb.mass; best = n.chunk; }
+                }
 
             if (best == null) ReleaseWheel(w);
             else Reconnect(w, best);
@@ -443,9 +448,10 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
         foreach (var w in wheels)
         {
             if (w.col == null) continue;
+            var seen = new HashSet<BlockInfo>();
             foreach (var kv in solids)
             {
-                if (kv.Value == null) continue;
+                if (kv.Value == null || !seen.Add(kv.Value)) continue;
                 Collider c = kv.Value.GetComponent<Collider>();
                 if (c == null) continue;
                 Physics.IgnoreCollision(w.col, c, w.chunk != null && kv.Value.chunk == w.chunk);

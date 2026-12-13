@@ -14,7 +14,7 @@ using UnityEngine.UI;
 /// </summary>
 public class PassengerChatter : MonoBehaviour
 {
-    enum Ev { Start, Bump, Brake, RainWet, RainDry, Kid, Wind, Barrel, CargoHurt, Dizzy, Fast, NearGoal, Success, Ejected, CargoLost, Flipped }
+    enum Ev { Start, Bump, Brake, RainWet, RainDry, Kid, Wind, Barrel, CargoHurt, Dizzy, Fast, NearGoal, Success, Ejected, CargoLost, Flipped, Hurt }
 
     // 台詞：誰講（乘客編號，0 = 第一位）＋ 內容
     struct Line { public int who; public string text; public Line(int w, string t) { who = w; text = t; } }
@@ -50,6 +50,9 @@ public class PassengerChatter : MonoBehaviour
             A(Ev.Success, 1, "再載我一次！");
             A(Ev.Ejected, 0, "哎呀呀呀——！");
             A(Ev.Ejected, 1, "我會飛了——！");
+            A(Ev.Hurt, 0, "哎喲我的老腰！");
+            A(Ev.Hurt, 1, "阿嬤，我的頭撞到椅背了……");
+            A(Ev.Hurt, 0, "這趟要掛急診了啦！");
             A(Ev.CargoLost, 0, "我的菜！！");
             A(Ev.Flipped, 1, "天跟地交換了！");
         }
@@ -71,6 +74,8 @@ public class PassengerChatter : MonoBehaviour
             A(Ev.NearGoal, 0, "到了！湯還熱嗎？");
             A(Ev.Success, 0, "五星好評，謝啦老闆！");
             A(Ev.Ejected, 0, "我的機車駕照沒教這個——！");
+            A(Ev.Hurt, 0, "鼻子撞到儀表板了啦！");
+            A(Ev.Hurt, 0, "工傷！這算工傷！");
             A(Ev.CargoLost, 0, "湯——！！");
             A(Ev.Flipped, 0, "今天的湯是倒過來的。");
         }
@@ -138,6 +143,7 @@ public class PassengerChatter : MonoBehaviour
             endSaid = true;
             if (level.Success) Say(Ev.Success, true);
             else if (level.FailReason == FailKind.PassengerEjected) SayBy(Ev.Ejected, EjectedRider(), true);
+            else if (level.FailReason == FailKind.PassengerInjured) SayBy(Ev.Hurt, HurtRider(), true);
             else if (level.FailReason == FailKind.CargoLost) Say(Ev.CargoLost, true);
             else if (level.FailReason == FailKind.Flipped) Say(Ev.Flipped, true);
         }
@@ -183,6 +189,13 @@ public class PassengerChatter : MonoBehaviour
         if (!cargoSaid && mon.loads.Count > 0 && mon.MinIntegrity < 70f) { cargoSaid = true; Say(Ev.CargoHurt, true); }
         if (!dizzySaid && mon.MinComfort < 40f) { dizzySaid = true; Say(Ev.Dizzy, true); }
         if (!once.Contains(Ev.NearGoal) && level.DistanceToGoal < 40f) { once.Add(Ev.NearGoal); Say(Ev.NearGoal); }
+    }
+
+    int HurtRider()
+    {
+        int w = 0;
+        for (int i = 1; i < mon.riders.Count; i++) if (mon.riders[i].hurt > mon.riders[w].hurt) w = i;
+        return w;
     }
 
     int EjectedRider()

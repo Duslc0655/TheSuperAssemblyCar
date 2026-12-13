@@ -14,6 +14,7 @@ public class SimpleVehicle : MonoBehaviour, IVehicleController
 
     Rigidbody rb;
     BoxCollider box;
+    NpcDamage damage;   // 損毀外觀（凹陷、碎片、輪子飛出、冒煙）
     float throttle, steer, brake;
     bool handbrake;
 
@@ -56,6 +57,8 @@ public class SimpleVehicle : MonoBehaviour, IVehicleController
         v.rb = rb;
         v.box = box;
         v.BuildVisual();
+        v.damage = go.AddComponent<NpcDamage>();
+        v.damage.Init(v);
         return v;
     }
 
@@ -355,8 +358,9 @@ public class SimpleVehicle : MonoBehaviour, IVehicleController
 
     void OnCollisionEnter(Collision c)
     {
-        if (Wrecked) return;
         float dv = c.impulse.magnitude / Mathf.Max(1f, rb.mass);
+        if (damage != null) damage.Hit(c, dv);   // 報廢後被撞也會繼續凹
+        if (Wrecked) return;
         if (dv > spec.crashDeltaV) Wreck();
     }
 
@@ -379,5 +383,6 @@ public class SimpleVehicle : MonoBehaviour, IVehicleController
                 m.color = col;
                 if (m.IsKeywordEnabled("_EMISSION")) m.SetColor("_EmissionColor", Color.black); // 燈熄掉
             }
+        if (damage != null) damage.OnWreck();   // 玻璃碎、輪子飛出去、冒煙
     }
 }

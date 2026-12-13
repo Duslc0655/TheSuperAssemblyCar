@@ -13,9 +13,24 @@ public class GridBuilder : MonoBehaviour
     public Transform vehicleRoot;
     public string carName = "BasicCar";
 
+    // blocks：每個零件「最小角那一格」→ 零件；occ：零件佔的每一格 → 零件（主體、輪胎佔 2×2×2）
     readonly Dictionary<Vector3Int, GameObject> blocks = new Dictionary<Vector3Int, GameObject>();
+    readonly Dictionary<Vector3Int, GameObject> occ = new Dictionary<Vector3Int, GameObject>();
     readonly Dictionary<GameObject, Vector3Int> cells = new Dictionary<GameObject, Vector3Int>();
     readonly List<KeyValuePair<Vector3Int, PartDef>> savedLayout = new List<KeyValuePair<Vector3Int, PartDef>>();
+    readonly Dictionary<Vector3Int, Quaternion> savedRot = new Dictionary<Vector3Int, Quaternion>();
+    // 薄板：slabAxis = 薄的那一軸（0 = 左右立、1 = 平放、2 = 前後立），Q／E 切換
+    int slabAxis = 1;
+    Vector3Int ghostSize = Vector3Int.one;
+
+    /// <summary>現在選的零件放下去時的方向（不能轉的零件永遠是正的）。</summary>
+    Quaternion CurrentRot() { return PartCatalog.All[selected].rotatable ? PartDef.SlabRotation(slabAxis) : Quaternion.identity; }
+
+    /// <summary>預覽零件現在的位置（最小角那一格）和大小，給紅框檢查用。</summary>
+    public Vector3Int GhostAnchor { get; private set; }
+    public Vector3Int GhostSize => ghostSize;
+    /// <summary>格子上這一格被哪個零件佔住（沒有回傳 null）。</summary>
+    public GameObject At(Vector3Int c) { GameObject g; return occ.TryGetValue(c, out g) ? g : null; }
     GameObject ghost;
     Camera cam;
     OrbitCamera orbit;
@@ -43,6 +58,9 @@ public class GridBuilder : MonoBehaviour
     public bool drawPanel = true;
     /// <summary>外觀：車漆、貼紙（CarDecor 的編號），只影響樣子。</summary>
     public int paint, sticker;
+    /// <summary>固定配件（配備分頁）。改了要呼叫 SetEquip 才會更新外觀。</summary>
+    public Equipment equip = new Equipment();
+    public void SetEquip(Equipment e) { equip = e != null ? e.Clone() : new Equipment(); RefreshDecor(); }
     public int SelectedIndex => selected;
     public string Hint { get { return hint; } set { hint = value; } }
     public void SelectPart(int index) { Select(index); }
@@ -51,7 +69,12 @@ public class GridBuilder : MonoBehaviour
     public VehicleProfile Profile => CurrentProfile();
     public int Count(PartType t) { return CountOf(t); }
     public void SetLook(int newPaint, int newSticker) { paint = newPaint; sticker = newSticker; RefreshDecor(); }
-    void RefreshDecor() { if (!testDriving) CarDecor.Apply(blocks, paint, sticker, cellSize); }
+    void RefreshDecor() { if (!testDriving) CarDecor.Apply(blocks, paint, sticker, cellSize, equip); }
+
+    void Awake()
+    {
+        cellSize = VehicleProfile.FactoryCellSize;   // 半格網格：車廠 1 格 = 0.5 m（主體 2×2×2 = 1 m）
+    }
 
     void Start()
     {
@@ -92,11 +115,11 @@ public class GridBuilder : MonoBehaviour
             if (prof.cargoSlots < c.cargo.Count) { error = "這趟有 " + c.cargo.Count + " 件貨物，車上只有 " + prof.cargoSlots + " 個載物籃"; return false; }
         }
 
-        bp = new CarBlueprint { name = string.IsNullOrWhiteSpace(carName) ? "MyCar" : carName, paint = paint, sticker = sticker };
+        bp = new CarBlueprint { name = string.IsNullOrWhiteSpace(carName) ? "MyCar" : carName, paint = paint, sticker = sticker, equip = equip.Clone() };
         foreach (var kv in blocks)
         {
             PartDef d = kv.Value.GetComponent<BlockInfo>().def;
-            bp.blocks.Add(new BlueprintBlock { x = kv.Key.x, y = kv.Key.y, z = kv.Key.z, part = d.type.ToString() });
+            bp.blocks.Add(BlueprintBlock.From(kv.Key, d, kv.Value.GetComponent<BlockInfo>().rot));
         }
         return true;
     }
@@ -114,13 +137,15 @@ public class GridBuilder : MonoBehaviour
     public void LoadBlueprint(CarBlueprint bp)
     {
         if (bp == null) return;
+        bp.Upgrade();
         if (testDriving) ToggleTestDrive();
         ClearAll();
         paint = bp.paint; sticker = bp.sticker;
+        equip = bp.equip != null ? bp.equip.Clone() : new Equipment();
         foreach (var b in bp.blocks)
         {
             PartDef def = CarLibrary.FindPart(b.part);
-            if (def != null) PlaceBlock(new Vector3Int(b.x, b.y, b.z), def);
+            if (def != null) PlaceBlock(new Vector3Int(b.x, b.y, b.z), def, b.Rotation);
         }
     }
 
@@ -159,6 +184,15 @@ public class GridBuilder : MonoBehaviour
             for (int i = 0; i < Mathf.Min(10, PartCatalog.All.Length); i++)
                 if (kb[i < 9 ? Key.Digit1 + i : Key.Digit0].wasPressedThisFrame) Select(i);
 
+        // Q 垂直轉、E 水平轉（只有車身零件：薄板、長條、小方塊）
+        if (!typing && kb != null && PartCatalog.All[selected].rotatable)
+        {
+            int before = slabAxis;
+            if (kb.qKey.wasPressedThisFrame) slabAxis = slabAxis == 1 ? 2 : slabAxis == 2 ? 1 : 1;   // 垂直轉：平放 ↔ 前後立
+            if (kb.eKey.wasPressedThisFrame) slabAxis = slabAxis == 0 ? 2 : slabAxis == 2 ? 0 : 0;   // 水平轉：前後立 ↔ 左右立
+            if (slabAxis != before) RebuildGhost();
+        }
+
         bool altHeld = kb != null && kb.leftAltKey.isPressed;
         if (overPanel || altHeld || typing) { ghost.SetActive(false); return; }
 
@@ -173,25 +207,47 @@ public class GridBuilder : MonoBehaviour
         // 右鍵：刪除
         Vector3Int target;
         if (mouse.rightButton.wasPressedThisFrame && cells.TryGetValue(hit.collider.gameObject, out target))
+        {
             RemoveBlock(target);
+            return;
+        }
 
-        // 把點到的位置往法線方向推半格，就是要放置的格子
-        Vector3 p = hit.point + hit.normal * (cellSize * 0.5f);
-        Vector3Int cell = new Vector3Int(
-            Mathf.FloorToInt(p.x / cellSize),
-            Mathf.FloorToInt(p.y / cellSize),
-            Mathf.FloorToInt(p.z / cellSize));
+        // 要放的那一格：點到零件 → 點到的位置往零件裡面一點點，那一格再往外推一格；點到地面 → 往上推半格
+        Vector3 n = vehicleRoot.InverseTransformDirection(hit.normal);
+        Vector3 a = new Vector3(Mathf.Abs(n.x), Mathf.Abs(n.y), Mathf.Abs(n.z));
+        Vector3Int step = a.x >= a.y && a.x >= a.z ? new Vector3Int(n.x > 0 ? 1 : -1, 0, 0)
+                        : a.y >= a.z ? new Vector3Int(0, n.y > 0 ? 1 : -1, 0)
+                        : new Vector3Int(0, 0, n.z > 0 ? 1 : -1);
+        Vector3Int cell;
+        if (cells.ContainsKey(hit.collider.gameObject))
+            cell = WorldToCell(hit.point - hit.normal * (cellSize * 0.05f)) + step;
+        else
+            cell = WorldToCell(hit.point + hit.normal * (cellSize * 0.5f));
 
-        bool free = cell.y >= 0 && !blocks.ContainsKey(cell);
+        // 多格零件：往外長（點的那一面），另外兩個方向以滑鼠為中心對齊格線
+        Vector3Int size = ghostSize;
+        Vector3 hp = hit.point / cellSize;
+        Vector3Int anchor = new Vector3Int(
+            step.x != 0 ? (step.x > 0 ? cell.x : cell.x - size.x + 1) : Mathf.RoundToInt(hp.x - size.x * 0.5f),
+            step.y != 0 ? (step.y > 0 ? cell.y : cell.y - size.y + 1) : Mathf.RoundToInt(hp.y - size.y * 0.5f),
+            step.z != 0 ? (step.z > 0 ? cell.z : cell.z - size.z + 1) : Mathf.RoundToInt(hp.z - size.z * 0.5f));
+
+        bool free = true;
+        foreach (var c in PartDef.Cells(anchor, size))
+            if (c.y < 0 || occ.ContainsKey(c)) { free = false; break; }
         ghost.SetActive(free);
         if (!free) return;
-        ghost.transform.position = CellToWorld(cell);
+        GhostAnchor = anchor;
+        ghost.transform.position = CenterOf(anchor, size);
+        ghost.transform.rotation = vehicleRoot.rotation;
 
         // 左鍵：放置
         if (mouse.leftButton.wasPressedThisFrame)
         {
             PartDef def = PartCatalog.All[selected];
-            string blocked = placeCheck != null ? placeCheck(cell, def) : null;
+            string blocked = null;
+            if (placeCheck != null)
+                foreach (var c in PartDef.Cells(anchor, size)) { blocked = placeCheck(c, def); if (blocked != null) break; }
             if (blocked != null)
                 hint = blocked;
             else if (!PlayerProgress.IsUnlocked(def))
@@ -200,7 +256,7 @@ public class GridBuilder : MonoBehaviour
                 hint = def.displayName + " 一台車最多 " + def.maxPerCar + " 個";
             else
             {
-                PlaceBlock(cell, def);
+                PlaceBlock(anchor, def, CurrentRot());
                 hint = "";
             }
         }
@@ -217,10 +273,15 @@ public class GridBuilder : MonoBehaviour
             if (st.Overloaded) { hint = OverloadMessage(st); return; }
 
             savedLayout.Clear();
+            savedRot.Clear();
             foreach (var kv in blocks)
+            {
                 savedLayout.Add(new KeyValuePair<Vector3Int, PartDef>(kv.Key, kv.Value.GetComponent<BlockInfo>().def));
+                savedRot[kv.Key] = kv.Value.GetComponent<BlockInfo>().rot;
+            }
 
             driver = vehicleRoot.gameObject.AddComponent<VehicleDriver>();
+            EquipmentCatalog.ApplyToDriver(driver, equip);
             if (!driver.Build(blocks))
             {
                 hint = driver.Error;
@@ -244,7 +305,11 @@ public class GridBuilder : MonoBehaviour
 
             // 把車砍掉，照存好的配置重新擺回格子上
             ClearAll();
-            foreach (var item in savedLayout) PlaceBlock(item.Key, item.Value);
+            foreach (var item in savedLayout)
+            {
+                Quaternion r;
+                PlaceBlock(item.Key, item.Value, savedRot.TryGetValue(item.Key, out r) ? r : Quaternion.identity);
+            }
             testDriving = false;
             RefreshDecor();
         }
@@ -256,11 +321,11 @@ public class GridBuilder : MonoBehaviour
     {
         if (blocks.Count == 0) { hint = "沒有方塊可以存"; return; }
 
-        var bp = new CarBlueprint { name = carName, paint = paint, sticker = sticker };
+        var bp = new CarBlueprint { name = carName, paint = paint, sticker = sticker, equip = equip.Clone() };
         foreach (var kv in blocks)
         {
             PartDef d = kv.Value.GetComponent<BlockInfo>().def;
-            bp.blocks.Add(new BlueprintBlock { x = kv.Key.x, y = kv.Key.y, z = kv.Key.z, part = d.type.ToString() });
+            bp.blocks.Add(BlueprintBlock.From(kv.Key, d, kv.Value.GetComponent<BlockInfo>().rot));
         }
         string path = CarLibrary.Save(bp);
         hint = "已存檔：" + bp.name;
@@ -274,12 +339,13 @@ public class GridBuilder : MonoBehaviour
 
         ClearAll();
         paint = bp.paint; sticker = bp.sticker;
+        equip = bp.equip != null ? bp.equip.Clone() : new Equipment();
         int n = 0, skipped = 0;
         foreach (var b in bp.blocks)
         {
             PartDef def = CarLibrary.FindPart(b.part);
             if (def == null) { skipped++; continue; }
-            PlaceBlock(new Vector3Int(b.x, b.y, b.z), def);
+            PlaceBlock(new Vector3Int(b.x, b.y, b.z), def, b.Rotation);
             n++;
         }
         hint = "已載入：" + bp.name + "（" + n + " 個方塊" + (skipped > 0 ? "，" + skipped + " 個舊零件略過" : "") + "）";
@@ -290,6 +356,7 @@ public class GridBuilder : MonoBehaviour
         foreach (var b in new List<GameObject>(blocks.Values)) Destroy(b);
         blocks.Clear();
         cells.Clear();
+        occ.Clear();
     }
 
     // ───────────────────────── 方塊 ─────────────────────────
@@ -304,13 +371,16 @@ public class GridBuilder : MonoBehaviour
             else { hint = def.displayName + " 需要 " + def.unlockCost + " 點，目前 " + PlayerProgress.Points + " 點"; return; }
         }
         selected = index;
+        if (def.rotatable) hint = def.displayName + "：Q／E 換方向（平放、直立）";
         RebuildGhost();
     }
 
     void RebuildGhost()
     {
         if (ghost != null) Destroy(ghost);
-        ghost = PartFactory.Create(PartCatalog.All[selected], cellSize);
+        var gd = PartCatalog.All[selected];
+        ghostSize = gd.FootprintFor(CurrentRot());
+        ghost = PartFactory.Create(gd, cellSize, ghostSize);
         ghost.name = "Ghost";
         foreach (var c in ghost.GetComponentsInChildren<Collider>()) c.enabled = false;
         foreach (var r in ghost.GetComponentsInChildren<Renderer>())
@@ -318,14 +388,20 @@ public class GridBuilder : MonoBehaviour
         ghost.SetActive(false);
     }
 
-    void PlaceBlock(Vector3Int cell, PartDef def)
+    void PlaceBlock(Vector3Int cell, PartDef def, Quaternion rot)
     {
-        GameObject b = PartFactory.Create(def, cellSize);
+        if (!def.rotatable) rot = Quaternion.identity;
+        Vector3Int size = def.FootprintFor(rot);
+        foreach (var c in PartDef.Cells(cell, size)) if (occ.ContainsKey(c)) return;   // 重疊就不放（讀到壞掉的藍圖時）
+        GameObject b = PartFactory.Create(def, cellSize, size);
         b.transform.SetParent(vehicleRoot);
-        b.transform.position = CellToWorld(cell);
+        b.transform.position = CenterOf(cell, size);
+        b.transform.localRotation = Quaternion.identity;
+        b.GetComponent<BlockInfo>().rot = rot;
         b.name = def.displayName + " " + cell.x + "," + cell.y + "," + cell.z;
         blocks[cell] = b;
         cells[b] = cell;
+        foreach (var c in PartDef.Cells(cell, size)) occ[c] = b;
         RefreshDecor();
     }
 
@@ -335,9 +411,13 @@ public class GridBuilder : MonoBehaviour
         if (!blocks.TryGetValue(cell, out b)) return;
         blocks.Remove(cell);
         cells.Remove(b);
+        foreach (var c in PartDef.Cells(cell, b.GetComponent<BlockInfo>().size)) occ.Remove(c);
         Destroy(b);
         RefreshDecor();
     }
+
+    Vector3Int WorldToCell(Vector3 p) { return new Vector3Int(Mathf.FloorToInt(p.x / cellSize), Mathf.FloorToInt(p.y / cellSize), Mathf.FloorToInt(p.z / cellSize)); }
+    Vector3 CenterOf(Vector3Int anchor, Vector3Int size) { return (new Vector3(anchor.x, anchor.y, anchor.z) + new Vector3(size.x, size.y, size.z) * 0.5f) * cellSize; }
 
     Vector3 CellToWorld(Vector3Int c) { return (new Vector3(c.x, c.y, c.z) + Vector3.one * 0.5f) * cellSize; }
 
@@ -352,14 +432,15 @@ public class GridBuilder : MonoBehaviour
     {
         var defs = new List<PartDef>();
         foreach (var b in blocks.Values) defs.Add(b.GetComponent<BlockInfo>().def);
+        defs.AddRange(EquipmentCatalog.Defs(equip));   // 固定配件也算性能、負荷
         return VehicleStats.From(defs);
     }
 
     VehicleProfile CurrentProfile()
     {
-        var list = new List<KeyValuePair<Vector3Int, PartDef>>();
-        foreach (var kv in blocks) list.Add(new KeyValuePair<Vector3Int, PartDef>(kv.Key, kv.Value.GetComponent<BlockInfo>().def));
-        return VehicleProfile.From(list, VehicleProfile.CityCellSize);   // 顯示開到城市後的實際尺寸
+        var list = new List<VehicleProfile.Part>();
+        foreach (var kv in blocks) { var bi = kv.Value.GetComponent<BlockInfo>(); list.Add(new VehicleProfile.Part(kv.Key, bi.def, bi.size)); }
+        return VehicleProfile.From(list, VehicleProfile.CityCellSize, equip);   // 顯示開到城市後的實際尺寸
     }
 
     // ───────────────────────── 介面 ─────────────────────────

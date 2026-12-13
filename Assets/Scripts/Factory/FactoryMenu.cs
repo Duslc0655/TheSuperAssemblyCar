@@ -469,7 +469,7 @@ public class FactoryMenu : MonoBehaviour
             var info = kv.Value != null ? kv.Value.GetComponent<BlockInfo>() : null;
             if (info != null && info.def != null) s += info.def.load;
         }
-        return s;
+        return s + EquipmentCatalog.Load(builder.equip);   // 配備也佔負荷
     }
 
     /// <summary>每格主體提供多少負荷上限（照零件表，現在是 1）。</summary>
@@ -498,6 +498,7 @@ public class FactoryMenu : MonoBehaviour
             var info = kv.Value != null ? kv.Value.GetComponent<BlockInfo>() : null;
             if (info != null) parts.Add(info.def);
         }
+        parts.AddRange(EquipmentCatalog.Defs(builder.equip));
         var o = OrderBook.Current;
         string t = OrderText.Checklist(o, OrderCheck.Evaluate(o, parts));
         if (reqText.text != t) reqText.text = t;

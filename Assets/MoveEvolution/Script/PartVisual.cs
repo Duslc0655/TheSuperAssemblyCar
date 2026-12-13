@@ -11,17 +11,20 @@ public class PartVisual : MonoBehaviour
 
     Renderer[] renderers;
     Color[][] original;
+    Color[][] imported;   // 模型本來的顏色（車漆選「原色」時回到這個）
 
     public void Capture(bool isModel)
     {
         IsModel = isModel;
         renderers = GetComponentsInChildren<Renderer>(true);
         original = new Color[renderers.Length][];
+        imported = new Color[renderers.Length][];
         for (int i = 0; i < renderers.Length; i++)
         {
             var mats = renderers[i].materials;   // 每個方塊各自一份材質，染色才不會影響別的方塊
             original[i] = new Color[mats.Length];
             for (int k = 0; k < mats.Length; k++) original[i][k] = mats[k].color;
+            imported[i] = (Color[])original[i].Clone();
         }
     }
 
@@ -37,6 +40,23 @@ public class PartVisual : MonoBehaviour
             {
                 original[i][k] = c;
                 mats[k].color = c;
+            }
+        }
+    }
+
+    /// <summary>美術模型用的車漆：只塗名字裡有 Paint 的材質（例如 MAT_Part_Paint），輪框、玻璃等不動。null = 回到模型原本的顏色。</summary>
+    public void SetPaint(Color? c)
+    {
+        if (renderers == null) return;
+        for (int i = 0; i < renderers.Length; i++)
+        {
+            if (renderers[i] == null) continue;
+            var mats = renderers[i].materials;
+            for (int k = 0; k < mats.Length && k < original[i].Length; k++)
+            {
+                if (!mats[k].name.Contains("Paint")) continue;
+                original[i][k] = c ?? imported[i][k];
+                mats[k].color = original[i][k];
             }
         }
     }

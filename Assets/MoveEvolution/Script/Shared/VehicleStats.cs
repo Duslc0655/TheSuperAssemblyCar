@@ -57,7 +57,10 @@ public struct VehicleStats
     {
         var parts = new List<PartDef>();
         if (bp != null)
+        {
             foreach (var b in bp.blocks) parts.Add(CarLibrary.FindPart(b.part));
+            parts.AddRange(EquipmentCatalog.Defs(bp.equip));   // 固定配件也算性能、負荷
+        }
         return From(parts);
     }
 }

@@ -17,8 +17,8 @@ using UnityEngine.UI;
 /// </summary>
 public class AssemblyHud : MonoBehaviour
 {
-    enum Tab { Body, Wheel, Parts, Look }
-    static readonly string[] TabNames = { "車體", "輪胎", "配件", "外觀" };
+    enum Tab { Body, Wheel, Parts, Equip, Look }
+    static readonly string[] TabNames = { "車體", "輪胎", "配件", "配備", "外觀" };
 
     // 顏色
     static readonly Color Panel = new Color(0.08f, 0.08f, 0.09f, 0.86f);
@@ -42,6 +42,10 @@ public class AssemblyHud : MonoBehaviour
     Image loadFillImg;
     Text loadText, pointsText;
     GameObject guideBox;
+    GameObject guideHint;           // 第一次進來：箭頭提示打開操作說明
+    RectTransform guideHintRect;
+    Vector2 guideHintPos;
+    const string GuideSeenKey = "SAC_GuideSeen";
     GameObject flashBox;
     Text flashText;
     float flashUntil;
@@ -74,6 +78,8 @@ public class AssemblyHud : MonoBehaviour
     {
         public int part = -1;          // 零件編號（PartCatalog.All）；外觀格子是 -1
         public int paint = -1, sticker = -1;
+        public int eqBig = -1, eqSmall = -1;   // 配備分頁：大的（等級）、小的（勾選）
+        public Text level;                     // 配備等級的字
         public Button btn;
         public GameObject lockObj;
         public Text badge;
@@ -130,12 +136,24 @@ public class AssemblyHud : MonoBehaviour
         UiKit.Anchor((RectTransform)help.transform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(390f, -22f), new Vector2(58f, 58f));
         help.onClick.AddListener(ToggleGuide);
 
+        // 第一次進來：箭頭指著「?」，打開過操作說明就不再出現
+        var gh = UiKit.Panel(parent, "GuideHint", new Color(1f, 0.86f, 0.3f, 0.97f));
+        gh.raycastTarget = false;
+        guideHintPos = new Vector2(390f, -92f);
+        UiKit.Anchor(gh.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), guideHintPos, new Vector2(300f, 92f));
+        var ght = UiKit.Label(gh.rectTransform, "Text", "▲\n第一次玩？點「?」看操作說明", 21, FontStyle.Bold, new Color(0.12f, 0.1f, 0.12f));
+        UiKit.Stretch(ght.rectTransform);
+        guideHint = gh.gameObject;
+        guideHintRect = gh.rectTransform;
+        guideHint.SetActive(PlayerPrefs.GetInt(GuideSeenKey, 0) == 0);
+
         // 操作說明（預設收起來）
         var g = UiKit.Panel(parent, "Guide", new Color(0f, 0f, 0f, 0.78f));
-        UiKit.Anchor(g.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -92f), new Vector2(820f, 170f));
+        UiKit.Anchor(g.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -92f), new Vector2(860f, 210f));
         var gt = UiKit.Label(g.rectTransform, "Text",
             "<color=#ffd27a>左鍵</color> 放零件　<color=#ffd27a>右鍵</color> 拿掉　<color=#ffd27a>中鍵拖曳</color> 轉視角　<color=#ffd27a>滾輪</color> 拉近\n" +
             "<color=#ffd27a>1–0</color> 換零件　<color=#ffd27a>T</color> 車廠內試駕（WASD 開、Shift 煞車）\n" +
+            "<color=#ffd27a>Q</color> 垂直轉　<color=#ffd27a>E</color> 水平轉（薄板：平放／直立，會貼在滑鼠點的那一面）\n" +
             "紅框外不能放零件（<color=#ffd27a>H</color> 隱藏／顯示紅框）；負荷條滿了要先拿掉零件。\n右上角的清單全部變綠就可以按 <color=#7be38f>GO</color>！",
             22, FontStyle.Normal, Color.white, TextAnchor.MiddleLeft);
         gt.supportRichText = true;
@@ -180,7 +198,7 @@ public class AssemblyHud : MonoBehaviour
     void BuildTestSave(Transform parent)
     {
         var box = UiKit.Panel(parent, "TestSave", new Color(0.30f, 0.22f, 0.05f, 0.85f));
-        UiKit.Anchor(box.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -128f), new Vector2(310f, 46f + TestSlots * 50f));
+        UiKit.Anchor(box.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -128f), new Vector2(310f, 46f + (TestSlots + 1) * 50f));
         var head = UiKit.Label(box.rectTransform, "Head", "測試存檔（F5 存 / F9 讀 第 1 格）", 17, FontStyle.Bold, new Color(1f, 0.85f, 0.45f), TextAnchor.MiddleLeft);
         UiKit.Anchor(head.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(12f, -6f), new Vector2(290f, 30f));
         slotText = new Text[TestSlots];
@@ -197,6 +215,10 @@ public class AssemblyHud : MonoBehaviour
             UiKit.Anchor((RectTransform)ld.transform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(236f, y), new Vector2(64f, 42f));
             ld.onClick.AddListener(() => LoadSlot(k));
         }
+        // 範例轎車（8×5×3）：看自動車殼效果用
+        var smp = UiKit.Button(box.rectTransform, "Sample", "讀範例轎車（8×5×3）", 18, new Color(0.55f, 0.30f, 0.60f, 1f));
+        UiKit.Anchor((RectTransform)smp.transform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(12f, -40f - TestSlots * 50f), new Vector2(286f, 42f));
+        smp.onClick.AddListener(() => { if (builder == null) return; builder.LoadBlueprint(SampleSedan()); Flash("已讀取範例轎車"); });
         RefreshSlots();
     }
 
@@ -214,17 +236,63 @@ public class AssemblyHud : MonoBehaviour
     void SaveSlot(int i)
     {
         if (builder == null || builder.IsTestDriving) return;
-        var bp = new CarBlueprint { name = SlotName(i), paint = builder.paint, sticker = builder.sticker };
+        var bp = new CarBlueprint { name = SlotName(i), paint = builder.paint, sticker = builder.sticker, equip = builder.equip.Clone() };
         foreach (var kv in builder.Blocks)
         {
             var info = kv.Value != null ? kv.Value.GetComponent<BlockInfo>() : null;
             if (info == null || info.def == null) continue;
-            bp.blocks.Add(new BlueprintBlock { x = kv.Key.x, y = kv.Key.y, z = kv.Key.z, part = info.def.type.ToString() });
+            bp.blocks.Add(BlueprintBlock.From(kv.Key, info.def, kv.Value.GetComponent<BlockInfo>().rot));
         }
         if (bp.blocks.Count == 0) { Flash("格子上沒有零件，不用存"); return; }
         CarLibrary.Save(bp);
         RefreshSlots();
         Flash("已存到第 " + (i + 1) + " 格（" + bp.blocks.Count + " 個零件）");
+    }
+
+    /// <summary>範例轎車（半格網格，寬 10、高 6、長 16）：
+    /// 下層 2×2×2 主體＋嵌在車身裡的輪胎；中層車門、引擎蓋（引擎藏在薄板下面）、後車廂；
+    /// 上層車艙用薄板做：兩側直立的牆（側窗）、前後斜的玻璃、平的車頂；座椅（1×2×1）在車艙裡。
+    /// 配備：操縱 Lv1、懸吊 Lv1、大燈。</summary>
+    public static CarBlueprint SampleSedan()
+    {
+        var bp = new CarBlueprint { name = "SampleSedan", paint = 1, sticker = 0 };
+        bp.equip.steer = 1; bp.equip.susp = 1; bp.equip.lights = true;
+        System.Action<int, int, int, string> add = (x, y, z, part) => bp.blocks.Add(new BlueprintBlock { x = x, y = y, z = z, part = part });
+        System.Action<int, int, int, int> slab = (x, y, z, axis) =>
+        {
+            var b = new BlueprintBlock { x = x, y = y, z = z, part = "BodyHalf" };
+            b.SetRotation(PartDef.SlabRotation(axis));
+            bp.blocks.Add(b);
+        };
+        // 下層（y 0–1）：全寬車身，輪胎嵌在最外兩欄
+        for (int z = -8; z <= 6; z += 2)
+        {
+            bool wheelRow = z == -6 || z == 4;
+            add(-5, 0, z, wheelRow ? "Wheel" : "Body");
+            add(3, 0, z, wheelRow ? "Wheel" : "Body");
+            for (int x = -3; x <= 1; x += 2) add(x, 0, z, "Body");
+        }
+        // 中層（y 2–3）：兩側車門一整排；引擎蓋、後車廂
+        for (int z = -8; z <= 6; z += 2) { add(-5, 2, z, "Body"); add(3, 2, z, "Body"); }
+        for (int x = -3; x <= 1; x += 2)
+        {
+            add(x, 2, -8, "Body"); add(x, 2, -6, "Body");                 // 後車廂
+            add(x, 2, 6, "Body");                                          // 車頭
+            if (x == -1) { add(-1, 2, 4, "Engine"); slab(-1, 3, 4, 1); }   // 引擎藏在引擎蓋（薄板）下面
+            else add(x, 2, 4, "Body");
+        }
+        // 車艙裡：座椅、方向盤
+        add(-2, 2, 1, "Interior"); add(1, 2, 1, "Interior");
+        add(-2, 2, -3, "Interior"); add(1, 2, -3, "Interior");
+        // 上層車艙（y 4–5）：兩側直立薄板站在車門上（側窗）、前後一層平放薄板（斜玻璃的底）、車頂
+        for (int z = -4; z <= 2; z += 2) { slab(-4, 4, z, 0); slab(3, 4, z, 0); }
+        for (int x = -3; x <= 1; x += 2)
+        {
+            slab(x, 4, 2, 1);                                      // 擋風玻璃底
+            slab(x, 4, -4, 1);                                     // 後窗底
+            for (int z = -4; z <= 2; z += 2) slab(x, 5, z, 1);    // 車頂
+        }
+        return bp;
     }
 
     void LoadSlot(int i)
@@ -352,6 +420,9 @@ public class AssemblyHud : MonoBehaviour
         switch (t)
         {
             case PartType.Body:
+            case PartType.BodyHalf:
+            case PartType.BodyBeam:
+            case PartType.BodySmall:
             case PartType.Engine:
             case PartType.Ballast:
                 return Tab.Body;
@@ -381,6 +452,7 @@ public class AssemblyHud : MonoBehaviour
         hoverTip = null;
 
         if (tab == Tab.Look) { BuildLook(); RefreshTiles(); return; }
+        if (tab == Tab.Equip) { BuildEquip(); RefreshTiles(); return; }
 
         const float w = 150f, h = 174f, gap = 14f;
         int n = 0;
@@ -419,6 +491,20 @@ public class AssemblyHud : MonoBehaviour
             var f = ri.gameObject.AddComponent<AspectRatioFitter>();
             f.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
             f.aspectRatio = tex.width / (float)Mathf.Max(1, tex.height);
+        }
+        else if (d.IsBodyPiece)
+        {
+            // 車身零件：照實際比例畫一個有厚度的小方塊（正面＋往右上的深度）
+            Vector3 sz = new Vector3(d.Footprint.x, d.Footprint.y, d.Footprint.z) * 0.5f;
+            float u = 84f, depth = 28f * sz.z;
+            Vector2 front = new Vector2(u * sz.x, u * sz.y);
+            Vector2 basePos = new Vector2(-depth * 0.5f, -24f - (u - front.y) * 0.5f - depth * 0.5f);
+            var back = UiKit.Panel(r, "IconBack", d.color * 0.7f);
+            back.raycastTarget = false;
+            UiKit.Anchor(back.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), basePos + new Vector2(depth, depth), front);
+            var face = UiKit.Panel(r, "Icon", d.color);
+            face.raycastTarget = false;
+            UiKit.Anchor(face.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), basePos, front);
         }
         else
         {
@@ -536,6 +622,100 @@ public class AssemblyHud : MonoBehaviour
         }
     }
 
+    // ───────── 配備（固定配件）─────────
+    // 左邊：操縱、懸吊、固定（－／＋ 調等級）；右邊：小配件（點一下裝上／拿掉）。每一級、每一個都佔負荷。
+
+    void BuildEquip()
+    {
+        for (int i = 0; i < EquipmentCatalog.BigNames.Length; i++)
+        {
+            int k = i;
+            float y = -12f - i * 62f;
+            var tv = new TileView { eqBig = i };
+            var name = UiKit.Label(tileArea, "EqName" + i, EquipmentCatalog.BigNames[i], 24, FontStyle.Bold, Color.white, TextAnchor.MiddleLeft);
+            UiKit.Anchor(name.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(18f, y), new Vector2(80f, 54f));
+            Hover(name.gameObject, EquipmentCatalog.BigNames[i] + "：" + EquipmentCatalog.BigDesc[i] + "（每級負荷 " + EquipmentCatalog.BigLoad[i].ToString("0.#") + "）");
+            name.raycastTarget = true;
+            var minus = UiKit.Button(tileArea, "EqMinus" + i, "－", 28, TileCol);
+            UiKit.Anchor((RectTransform)minus.transform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(100f, y), new Vector2(54f, 54f));
+            minus.onClick.AddListener(() => ChangeBig(k, -1));
+            tv.level = UiKit.Label(tileArea, "EqLv" + i, "", 24, FontStyle.Bold, Color.white);
+            UiKit.Anchor(tv.level.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(158f, y), new Vector2(120f, 54f));
+            var plus = UiKit.Button(tileArea, "EqPlus" + i, "＋", 28, TileCol);
+            UiKit.Anchor((RectTransform)plus.transform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(282f, y), new Vector2(54f, 54f));
+            plus.onClick.AddListener(() => ChangeBig(k, +1));
+            tv.badge = UiKit.Label(tileArea, "EqLoad" + i, "", 19, FontStyle.Normal, Dim, TextAnchor.MiddleLeft);
+            UiKit.Anchor(tv.badge.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(346f, y), new Vector2(110f, 54f));
+            tv.btn = plus;
+            tiles.Add(tv);
+        }
+
+        const float w = 150f, h = 86f, gap = 10f, x0 = 470f;
+        for (int i = 0; i < EquipmentCatalog.SmallNames.Length; i++)
+        {
+            int k = i;
+            int col = i % 4, row = i / 4;
+            var tv = new TileView { eqSmall = i };
+            var b = UiKit.Button(tileArea, "EqSmall" + i, EquipmentCatalog.SmallNames[i], 22, TileCol);
+            var r = (RectTransform)b.transform;
+            UiKit.Anchor(r, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x0 + col * (w + gap), -12f - row * (h + gap)), new Vector2(w, h));
+            b.onClick.AddListener(() => ToggleSmall(k));
+            Hover(b.gameObject, EquipmentCatalog.SmallNames[i] + "：" + EquipmentCatalog.SmallDesc[i] + "（負荷 " + EquipmentCatalog.SmallLoad[i].ToString("0.#") + "）");
+            var bd = UiKit.Panel(r, "Badge", new Color(0f, 0f, 0f, 0.55f));
+            bd.raycastTarget = false;
+            UiKit.Anchor(bd.rectTransform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-4f, -4f), new Vector2(46f, 28f));
+            var bt = UiKit.Label(bd.rectTransform, "N", EquipmentCatalog.SmallLoad[i].ToString("0.#"), 18, FontStyle.Bold, Color.white);
+            UiKit.Stretch(bt.rectTransform);
+            tv.btn = b;
+            tv.frame = b.GetComponent<Image>();
+            tv.sel = SelFrame(r);
+            tiles.Add(tv);
+        }
+    }
+
+    // 換配備前先看負荷夠不夠（跟放零件一樣：超過就不給裝）
+    bool EquipFits(Equipment next)
+    {
+        float delta = EquipmentCatalog.Load(next) - EquipmentCatalog.Load(builder.equip);
+        if (delta <= 0f) return true;
+        var st = builder.Stats;
+        float cap = st.loadCapacity;
+        var o = OrderBook.Current;
+        if (o != null && o.maxBody > 0)
+        {
+            var bd = PartCatalog.Find(PartType.Body);
+            cap = Mathf.Min(cap, o.maxBody * (bd != null ? bd.loadCapacity : 1f) + 0.001f) ;
+        }
+        if (st.load + delta > cap + 0.001f)
+        {
+            Flash("負荷不夠：還要 " + delta.ToString("0.#") + "，目前 " + st.load.ToString("0.#") + " / " + cap.ToString("0.#") + "。先加主體或拿掉別的東西");
+            return false;
+        }
+        return true;
+    }
+
+    void ChangeBig(int i, int d)
+    {
+        var next = builder.equip.Clone();
+        int cur = EquipmentCatalog.GetBig(next, i);
+        EquipmentCatalog.SetBig(next, i, cur + d);
+        if (EquipmentCatalog.GetBig(next, i) == cur) return;
+        if (!EquipFits(next)) return;
+        builder.SetEquip(next);
+        RefreshTiles();
+        RefreshLoad();
+    }
+
+    void ToggleSmall(int i)
+    {
+        var next = builder.equip.Clone();
+        EquipmentCatalog.SetSmall(next, i, !EquipmentCatalog.GetSmall(next, i));
+        if (!EquipFits(next)) return;
+        builder.SetEquip(next);
+        RefreshTiles();
+        RefreshLoad();
+    }
+
     void Hover(GameObject go, string text)
     {
         var h = go.AddComponent<HoverTip>();
@@ -556,11 +736,15 @@ public class AssemblyHud : MonoBehaviour
 
         if (builtTab != tab) SetTab(tab);
 
+        // 第一次的箭頭提示：上下跳
+        if (guideHint != null && guideHint.activeSelf)
+            guideHintRect.anchoredPosition = guideHintPos + Vector2.down * Mathf.Abs(Mathf.Sin(Time.unscaledTime * 4f)) * 10f;
+
         // 用數字鍵換零件時，分頁跟著跳過去
         int sel = builder.SelectedIndex;
         if (sel != lastSelected)
         {
-            if (lastSelected >= 0 && tab != Tab.Look) { var t = TabOf(PartCatalog.All[sel].type); if (t != tab) SetTab(t); }
+            if (lastSelected >= 0 && tab != Tab.Look && tab != Tab.Equip) { var t = TabOf(PartCatalog.All[sel].type); if (t != tab) SetTab(t); }
             lastSelected = sel;
             RefreshTiles();
         }
@@ -596,6 +780,12 @@ public class AssemblyHud : MonoBehaviour
     public void ToggleGuide()
     {
         if (guideBox != null) guideBox.SetActive(!guideBox.activeSelf);
+        if (guideHint != null && guideHint.activeSelf)
+        {
+            guideHint.SetActive(false);
+            PlayerPrefs.SetInt(GuideSeenKey, 1);
+            PlayerPrefs.Save();
+        }
     }
 
     public void Flash(string msg)
@@ -634,6 +824,18 @@ public class AssemblyHud : MonoBehaviour
                 bool unlocked = PlayerProgress.IsUnlocked(d);
                 if (tv.lockObj.activeSelf == unlocked) tv.lockObj.SetActive(!unlocked);
                 sel = builder.SelectedIndex == tv.part;
+                UiKit.SetButtonColor(tv.btn, sel ? TileSel : TileCol);
+            }
+            else if (tv.eqBig >= 0)
+            {
+                int lv = EquipmentCatalog.GetBig(builder.equip, tv.eqBig);
+                if (tv.level != null) tv.level.text = "Lv " + lv + " / " + EquipmentCatalog.BigMax[tv.eqBig];
+                if (tv.badge != null) tv.badge.text = "負荷 " + (lv * EquipmentCatalog.BigLoad[tv.eqBig]).ToString("0.#");
+                sel = false;
+            }
+            else if (tv.eqSmall >= 0)
+            {
+                sel = EquipmentCatalog.GetSmall(builder.equip, tv.eqSmall);
                 UiKit.SetButtonColor(tv.btn, sel ? TileSel : TileCol);
             }
             else
@@ -738,6 +940,7 @@ public class AssemblyHud : MonoBehaviour
                 var info = kv.Value != null ? kv.Value.GetComponent<BlockInfo>() : null;
                 if (info != null) parts.Add(info.def);
             }
+            parts.AddRange(EquipmentCatalog.Defs(builder.equip));
             var chk = OrderCheck.Evaluate(o, parts);
             if (o.musts != null)
                 for (int i = 0; i < o.musts.Length; i++)
@@ -760,11 +963,11 @@ public class AssemblyHud : MonoBehaviour
             }
             bool wetCargo = false;
             foreach (var g in c.cargo) if (g.fearsWater) wetCargo = true;
-            if (rain && p.seats > 0 && p.coveredSeats < p.seats) lines.Add(Tri + "座位會淋雨：上面加防雨棚或主體");
+            if (rain && p.seats > 0 && p.coveredSeats < p.seats) lines.Add(Tri + "座位會淋雨：上面加主體或薄板");
             if (rain && wetCargo && p.cargoSlots > 0 && p.coveredCargo < p.cargoSlots) lines.Add(Tri + "貨物怕水：載物籃上面要遮");
-            if (brake && p.cargoSlots > 0 && p.securedCargo < p.cargoSlots) lines.Add(Tri + "急煞貨物會飛：載物籃旁加固定網");
-            if (bumps && p.suspension < 1f) lines.Add(Tri + "坑洞路很晃：加避震懸吊");
-            if (wind && p.wheels > 0 && p.TipRatio < 1.8f) lines.Add(Tri + "陣風會吹翻：壓低重心、加配重塊");
+            if (brake && p.cargoSlots > 0 && p.securedCargo < p.cargoSlots) lines.Add(Tri + "急煞貨物會飛：配備「固定」");
+            if (bumps && p.suspension < 1f) lines.Add(Tri + "坑洞路很晃：升級「懸吊」");
+            if (wind && p.wheels > 0 && p.TipRatio < 1.8f) lines.Add(Tri + "陣風會吹翻：壓低重心、裝尾翼");
         }
         if (p.wheels > 0 && p.TipRatio < 1.2f) lines.Add(Tri + "重心太高，轉彎容易翻");
         return string.Join("\n", lines);

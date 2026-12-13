@@ -22,14 +22,14 @@ public struct SizeLimit
 
 public static class VehicleClasses
 {
-    // 尺寸上限（1 格 = 1 m）。要調數字改這裡就好。
+    // 尺寸上限（半格網格：1 格 = 0.5 m，主體 2×2×2）。要調數字改這裡就好。
     // 長度刻意放寬一點，讓玩家有空間加零件。
     public static SizeLimit Limit(VehicleClass c)
     {
         switch (c)
         {
-            case VehicleClass.Motorcycle: return new SizeLimit(3, 2, 5);   // 寬 3、高 2、長 5
-            default:                      return new SizeLimit(5, 3, 8);   // 寬 5、高 3、長 8
+            case VehicleClass.Motorcycle: return new SizeLimit(6, 4, 10);   // 寬 6、高 4、長 10
+            default:                      return new SizeLimit(10, 6, 16);  // 寬 10、高 6、長 16
         }
     }
 
@@ -110,7 +110,11 @@ public struct OrderCheck
     public static OrderCheck Evaluate(CustomerOrder o, CarBlueprint bp)
     {
         var parts = new List<PartDef>();
-        if (bp != null) foreach (var b in bp.blocks) parts.Add(CarLibrary.FindPart(b.part));
+        if (bp != null)
+        {
+            foreach (var b in bp.blocks) parts.Add(CarLibrary.FindPart(b.part));
+            parts.AddRange(EquipmentCatalog.Defs(bp.equip));   // 固定配件也算性能
+        }
         return Evaluate(o, parts);
     }
 }

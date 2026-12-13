@@ -164,7 +164,9 @@ public class CityWeather : MonoBehaviour
         RenderSettings.fog = true;
         RenderSettings.fogMode = FogMode.ExponentialSquared;
         RenderSettings.fogColor = p.fogColor;
-        RenderSettings.fogDensity = p.fogDensity;
+        // 配備「大燈」：霧裡看得比較遠（霧變淡）
+        var eqp = TestDriveSession.Blueprint != null ? TestDriveSession.Blueprint.equip : null;
+        RenderSettings.fogDensity = p.fogDensity * (eqp != null && eqp.lights ? 0.55f : 1f);
         RenderSettings.ambientIntensity = p.ambient;
 
         sun = RenderSettings.sun;
@@ -190,7 +192,9 @@ public class CityWeather : MonoBehaviour
         if (p.rainRate > 0f)
         {
             rain = LevelFx.Rain(holder);
-            var em = rain.emission; em.rateOverTime = p.rainRate;
+            // 配備「雨刷」：鏡頭前的雨比較少，比較看得清楚
+            var eqw = TestDriveSession.Blueprint != null ? TestDriveSession.Blueprint.equip : null;
+            var em = rain.emission; em.rateOverTime = p.rainRate * (eqw != null && eqw.wiper ? 0.4f : 1f);
             var sh = rain.shape; sh.scale = new Vector3(44f, 0.5f, 44f);
             if (p.rainSlant > 0f)
             {

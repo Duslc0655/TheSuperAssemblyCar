@@ -126,7 +126,7 @@ public class CityTestDrive : MonoBehaviour
         car = VehicleFactory.Spawn(TestDriveSession.Blueprint, pos, rot, true, cityCellSize);
         if (car == null) { Debug.LogWarning("[CityTestDrive] 車子生成失敗：" + TestDriveSession.Blueprint?.name); return; }
         // 輪胎變小、同樣轉速會變慢，把輪胎最高轉速放大回來，讓極速和在車廠試駕時差不多
-        if (cityCellSize > 0.01f) car.topSpeed /= cityCellSize;
+        if (cityCellSize > 0.01f) car.topSpeed /= cityCellSize / VehicleProfile.FactoryCellSize;   // 城市裡車子縮小，輪胎轉速要補回來
         car.showHud = true;
         playerInput = car.GetComponent<PlayerVehicleInput>();
         ai = car.gameObject.AddComponent<RoadDriver>();

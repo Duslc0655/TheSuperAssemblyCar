@@ -113,7 +113,17 @@ public static class Diagnosis
                 if (who == null) foreach (var r in m.riders) if (who == null || r.peakG > who.peakG) who = r;
                 c.icon = UiIcon.FaceDizzy;
                 c.title = (who != null ? who.spec.name : "乘客") + " 飛出去了";
-                c.fix = "加避震、減速，別撞到東西";
+                c.fix = "減速，別撞到東西（撞得太猛，連安全帶都拉不住）";
+                break;
+            }
+            case FailKind.PassengerInjured:
+            {
+                TripMonitor.Rider who = null;
+                foreach (var r in m.riders) if (who == null || r.hurt > who.hurt) who = r;
+                c.icon = UiIcon.FaceDizzy;
+                c.title = (who != null ? who.spec.name : "乘客") + " 受傷了";
+                c.detail = "急煞或撞擊太猛" + (who != null ? "（最大 " + who.peakG.ToString("0.0") + " G，耐受 " + who.spec.ejectG.ToString("0.0") + " G）" : "");
+                c.fix = "提早減速、別撞東西；配備「安全氣囊」受傷減半";
                 break;
             }
             case FailKind.CargoLost:
@@ -122,7 +132,7 @@ public static class Diagnosis
                 foreach (var l in m.loads) if (!l.secured && (which == null || l.peakG > which.peakG)) which = l;
                 c.icon = UiIcon.Cargo;
                 c.title = (which != null ? which.spec.name : "貨物") + " 飛出車外";
-                c.fix = "載物籃旁邊加固定網";
+                c.fix = "配備「固定」Lv1 以上";
                 break;
             }
             case FailKind.CargoBroken:
@@ -133,7 +143,7 @@ public static class Diagnosis
                 bool wet = lv.FailReason == FailKind.CargoWet;
                 c.icon = wet ? UiIcon.Rain : UiIcon.Cargo;
                 c.title = (which != null ? which.spec.name : "貨物") + (wet ? " 淋濕了" : " 被震壞了");
-                c.fix = wet ? "載物籃上方加防雨棚或主體" : "加避震懸吊、坑洞路減速";
+                c.fix = wet ? "載物籃上方加主體或薄板當車頂" : "升級「懸吊」或「固定」Lv2、坑洞路減速";
                 break;
             }
             case FailKind.Flipped:
@@ -142,12 +152,12 @@ public static class Diagnosis
                 if (m.LastFlipContext == "wind")
                 {
                     c.detail = "被陣風吹翻（受風 " + p.windArea.ToString("0.0") + " m²）";
-                    c.fix = "拿掉多餘的防雨棚、底部加配重塊";
+                    c.fix = "裝尾翼、把車身做低、加寬輪距";
                 }
                 else
                 {
                     c.detail = "重心太高（穩定比 " + p.TipRatio.ToString("0.0") + "，低於 1.5 容易翻）";
-                    c.fix = "降低重心、加配重塊、加寬輪距";
+                    c.fix = "降低重心、引擎放低、加寬輪距";
                 }
                 break;
             case FailKind.HitPedestrian:
@@ -180,20 +190,20 @@ public static class Diagnosis
         {
             case "顛簸": return "加避震懸吊、坑洞路減速";
             case "急煞／急轉": return "提早減速、平順地煞車";
-            case "淋雨": return "座位上方加防雨棚或主體";
+            case "淋雨": return "座位上方加主體或薄板當車頂";
         }
-        return "加避震、開慢一點";
+        return "升級「懸吊」、開慢一點";
     }
 
     static string CargoFix(string why, bool secured)
     {
         switch (why)
         {
-            case "顛簸": return "加避震懸吊、坑洞路減速";
-            case "急煞／急轉": return secured ? "提早減速、平順地煞車" : "載物籃旁邊加固定網";
-            case "淋雨": return "載物籃上方加防雨棚或主體";
+            case "顛簸": return "升級「懸吊」、坑洞路減速";
+            case "急煞／急轉": return secured ? "提早減速、平順地煞車" : "配備「固定」Lv1 以上";
+            case "淋雨": return "載物籃上方加主體或薄板當車頂";
         }
-        return "加避震、開慢一點";
+        return "升級「懸吊」、開慢一點";
     }
 
     // ───────── 完整數據 ─────────
@@ -230,7 +240,7 @@ public static class Diagnosis
             {
                 case HazardKind.Bumps:
                     lines.Add("・" + h.Title + "：最大顛簸 " + h.PeakVerticalG.ToString("0.00") + " G，避震後傳進車內剩 " +
-                              (h.PeakVerticalG * p.GScale).ToString("0.00") + " G（避震 " + susp + " 個，剩 " + gsText + "）");
+                              (h.PeakVerticalG * p.GScale).ToString("0.00") + " G（懸吊 Lv" + susp + "，剩 " + gsText + "）");
                     break;
                 case HazardKind.KidCrossing:
                 case HazardKind.SuddenStop:
@@ -261,12 +271,12 @@ public static class Diagnosis
         foreach (var l in m.loads)
         {
             string worst = Worst(l.lossBump, l.lossBrake, l.lossRain);
-            lines.Add("・" + l.spec.name + "：完整度 " + l.integrity.ToString("0") + "%" + (l.secured ? "（有固定網）" : "（沒有固定網）") +
+            lines.Add("・" + l.spec.name + "：完整度 " + l.integrity.ToString("0") + "%" + (l.secured ? "（有固定）" : "（沒有固定）") +
                       (worst != null ? "，主要損壞：" + worst : ""));
         }
 
         lines.Add("・車輛：重心 " + p.comHeight.ToString("0.00") + " m、輪距 " + p.trackWidth.ToString("0.0") + " m（穩定比 " + p.TipRatio.ToString("0.0") +
-                  "）、受風 " + p.windArea.ToString("0.0") + " m²、避震 " + susp + " 個");
+                  "）、受風 " + p.windArea.ToString("0.0") + " m²、懸吊 Lv" + susp);
 
         if (lv.Success)
         {
@@ -302,23 +312,25 @@ public static class Diagnosis
             {
                 float bump = 0, brake = 0, rain = 0;
                 foreach (var r in m.riders) { bump += r.lossBump; brake += r.lossBrake; rain += r.lossRain; }
-                if (rain >= bump && rain >= brake) return "座位上方沒有遮蔽，淋雨很不舒服。在座位正上方加防雨棚或主體當車頂（注意受風面積會變大）。";
-                if (bump >= brake) return "顛簸傳到乘客太多。加裝避震懸吊（目前 " + Mathf.RoundToInt(p.suspension) + " 個，顛簸剩 " + Mathf.RoundToInt(p.GScale * 100f) + "%），或在坑洞路段減速。";
+                if (rain >= bump && rain >= brake) return "座位上方沒有遮蔽，淋雨很不舒服。在座位正上方加主體或薄板當車頂（注意受風面積會變大）。";
+                if (bump >= brake) return "顛簸傳到乘客太多。升級「懸吊」配備（目前 Lv" + Mathf.RoundToInt(p.suspension) + "，顛簸剩 " + Mathf.RoundToInt(p.GScale * 100f) + "%），或在坑洞路段減速。";
                 return "急煞、急轉太多。提早減速、平順地煞車；車子太重也會煞不住。";
             }
             case FailKind.PassengerEjected:
-                return "瞬間的 G 力太大，多半是撞到東西或高速衝過顛簸。加避震、降低速度、避開障礙物。";
+                return "撞得非常猛（超過乘客耐受的 2 倍多），連安全帶都拉不住。降低速度、避開障礙物。";
+            case FailKind.PassengerInjured:
+                return "急煞或撞擊的 G 力超過乘客耐受，乘客撞到受傷。提早減速、平順地煞車、避開障礙物；配備「安全氣囊」可以讓受傷減半。";
             case FailKind.CargoLost:
-                return "在載物籃旁邊（上下左右前後相鄰）加裝固定網。" + (PlayerProgress.IsUnlocked(PartCatalog.Find(PartType.CargoNet)) ? "" : "固定網要 15 點解鎖。");
+                return "急煞時貨物沒固定就會飛出去。在「配備」分頁把「固定」升到 Lv1 以上。";
             case FailKind.CargoBroken:
-                return "貨物怕震。加裝避震懸吊，或在顛簸路段、急煞前先減速。";
+                return "貨物怕震。升級「懸吊」，或「固定」升到 Lv2，或在顛簸路段、急煞前先減速。";
             case FailKind.CargoWet:
-                return "貨物怕水，載物籃正上方要有防雨棚或主體遮著。";
+                return "貨物怕水，載物籃正上方要有主體或薄板遮著。";
             case FailKind.Flipped:
                 if (m.LastFlipContext == "wind")
                     return "在陣風帶被吹翻：受風面積 " + p.windArea.ToString("0.0") + " m²、受風中心高 " + p.windCenterHeight.ToString("0.0") +
-                           " m。拿掉多餘的防雨棚、把東西放低、在底部加配重塊，或加寬輪距。";
-                return "重心太高（" + p.comHeight.ToString("0.00") + " m，穩定比 " + p.TipRatio.ToString("0.0") + "，低於 1.5 很容易翻）。降低車身、加配重塊、加寬輪距，過彎前減速。";
+                           " m。裝「尾翼」、把東西放低、加寬輪距。";
+                return "重心太高（" + p.comHeight.ToString("0.00") + " m，穩定比 " + p.TipRatio.ToString("0.0") + "，低於 1.5 很容易翻）。降低車身、引擎放低、加寬輪距，過彎前減速。";
             case FailKind.HitPedestrian:
                 return "小孩路段要減速到 20 km/h 以下，小孩衝出來時才煞得住。";
             case FailKind.CarBroken:

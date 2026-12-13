@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-public enum FailKind { None, PassengerComfort, PassengerEjected, CargoBroken, CargoWet, CargoLost, Flipped, HitPedestrian, CarBroken, Fell }
+public enum FailKind { None, PassengerComfort, PassengerEjected, CargoBroken, CargoWet, CargoLost, Flipped, HitPedestrian, CarBroken, Fell, PassengerInjured }
 
 /// <summary>
 /// 一趟委託實測的總管：

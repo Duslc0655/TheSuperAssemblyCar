@@ -20,6 +20,7 @@ public class TripMonitor : MonoBehaviour
         public float lossBump, lossBrake, lossRain;
         public float peakG;
         public float wetSeconds;
+        public float hurt;       // 受傷程度 0–100（急煞、撞擊；裝安全氣囊減半）
     }
 
     public class Load
@@ -32,6 +33,7 @@ public class TripMonitor : MonoBehaviour
         public float lossBump, lossBrake, lossRain;
         public float peakG;
         public float wetSeconds;
+        public float hurt;       // 受傷程度 0–100（急煞、撞擊；裝安全氣囊減半）
     }
 
     public readonly List<Rider> riders = new List<Rider>();
@@ -58,6 +60,8 @@ public class TripMonitor : MonoBehaviour
     float brokenTimer;
     float lastSpikeLog = -10f;
     float graceTimer = 1.5f;   // 剛生成時車子會落地彈一下，不算
+    const float SevereMul = 2.2f;   // 超過耐受幾倍才會被甩出去（繫著安全帶）
+    static Equipment Equip => TestDriveSession.Blueprint != null && TestDriveSession.Blueprint.equip != null ? TestDriveSession.Blueprint.equip : new Equipment();
 
     static PhysicsMaterial bodyMat;   // 被甩出去的乘客：有摩擦、幾乎不彈，倒下去就躺著
 
@@ -66,12 +70,8 @@ public class TripMonitor : MonoBehaviour
         level = lv;
         var c = lv.commission;
         var car = lv.Car;
-        var map = new Dictionary<Vector3Int, PartDef>();
-        foreach (var b in TestDriveSession.Blueprint.blocks)
-        {
-            var d = CarLibrary.FindPart(b.part);
-            if (d != null) map[new Vector3Int(b.x, b.y, b.z)] = d;
-        }
+        // 每一格 → 零件（主體 2×2×2 佔 8 格，遮雨判斷要看每一格）
+        var map = VehicleProfile.CellMap(VehicleProfile.PartsOf(TestDriveSession.Blueprint));
 
         // 座椅與載物籃（前面的先坐）
         var seats = new List<BlockInfo>();
@@ -102,7 +102,7 @@ public class TripMonitor : MonoBehaviour
             {
                 l.box = boxes[i].transform;
                 l.covered = VehicleProfile.HasRoofAbove(map, boxes[i].cell);
-                l.secured = VehicleProfile.HasNetNear(map, boxes[i].cell);
+                l.secured = Equip.secure > 0;   // 「固定」配備
                 l.visual = MakeCargo(l.box, l.spec);
                 AttachMass(l);
             }
@@ -113,8 +113,10 @@ public class TripMonitor : MonoBehaviour
     GameObject MakePassenger(Transform seat, PassengerSpec p)
     {
         float c = level.CellSize;   // 城市裡車子縮小，乘客也一起縮
-        float h = 0.5f * p.height * c;
-        var g = LevelFx.Prim(PrimitiveType.Capsule, seat, seat.position + seat.up * (0.3f * c + h), new Vector3(0.45f * c, h, 0.45f * c), p.color);
+        // 座椅 1×2×1：坐墊在中心往下 0.25 格；乘客照座椅寬度做（比一格稍微大一點，看起來坐滿）
+        float pc = c * 1.6f;
+        float h = 0.5f * p.height * pc;
+        var g = LevelFx.Prim(PrimitiveType.Capsule, seat, seat.position + seat.up * (-0.25f * c + h) + seat.forward * (0.08f * c), new Vector3(0.45f * pc, h, 0.45f * pc), p.color);
         g.transform.rotation = seat.rotation;
         g.name = "Passenger_" + p.name;
         LevelFx.Prim(PrimitiveType.Sphere, g.transform, g.transform.position + seat.up * (h + 0.15f), Vector3.one * 0.7f, new Color(0.95f, 0.82f, 0.7f)).name = "Head";
@@ -124,7 +126,8 @@ public class TripMonitor : MonoBehaviour
     GameObject MakeCargo(Transform box, CargoSpec cg)
     {
         float c = level.CellSize;
-        var g = LevelFx.Prim(PrimitiveType.Cube, box, box.position + box.up * ((0.225f + cg.size.y * 0.5f) * c), cg.size * c, cg.color);
+        // 載物籃 1×1×1：籃底在中心往下 0.42 格
+        var g = LevelFx.Prim(PrimitiveType.Cube, box, box.position + box.up * ((-0.42f + cg.size.y * 0.5f) * c), cg.size * c, cg.color);
         g.transform.rotation = box.rotation;
         g.name = "Cargo_" + cg.name;
         return g;
@@ -226,11 +229,21 @@ public class TripMonitor : MonoBehaviour
                 r.comfort -= 4f * dt; r.lossRain += 4f * dt; r.wetSeconds += dt;
             }
             r.comfort = Mathf.Max(0f, r.comfort);
-            if (r.seat != null && PassengerGSlow > r.spec.ejectG)
+            // 乘客都有繫安全帶：一般的急煞、撞擊是「受傷」；只有非常嚴重（耐受的 2.2 倍以上）才會整個人飛出去
+            if (r.seat != null && PassengerGSlow > r.spec.ejectG * SevereMul)
             {
                 ThrowPassenger(r.visual);
-                level.Finish(false, FailKind.PassengerEjected, r.spec.name + " 承受 " + PassengerGSlow.ToString("0.00") + " G，超過耐受 " + r.spec.ejectG.ToString("0.0") + " G，被甩出車外");
+                level.Finish(false, FailKind.PassengerEjected, r.spec.name + " 承受 " + PassengerGSlow.ToString("0.00") + " G（耐受 " + r.spec.ejectG.ToString("0.0") + " G 的 " + SevereMul.ToString("0.#") + " 倍以上），連安全帶都拉不住，飛出車外");
                 return;
+            }
+            if (r.seat != null && PassengerGSlow > r.spec.ejectG)
+            {
+                r.hurt += (PassengerGSlow - r.spec.ejectG) * 220f * dt * (Equip.airbag ? 0.5f : 1f);
+                if (r.hurt >= 100f)
+                {
+                    level.Finish(false, FailKind.PassengerInjured, r.spec.name + " 承受 " + PassengerGSlow.ToString("0.00") + " G，超過耐受 " + r.spec.ejectG.ToString("0.0") + " G，撞到受傷" + (Equip.airbag ? "（有安全氣囊）" : ""));
+                    return;
+                }
             }
             if (r.comfort <= 0f)
             {
@@ -249,7 +262,7 @@ public class TripMonitor : MonoBehaviour
                 float loss = (gc - l.spec.fragileG) * 200f * dt;
                 float shareV = vert * vert / Mathf.Max(gc * gc, 1e-6f);
                 l.lossBump += loss * shareV; l.lossBrake += loss * (1f - shareV);
-                l.integrity -= loss;
+                l.integrity -= loss * (Equip.secure >= 2 ? 0.6f : 1f);   // 固定 Lv2：貨物比較不怕震
             }
             if (InRain && !l.covered && l.spec.fearsWater)
             {

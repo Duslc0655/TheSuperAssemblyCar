@@ -174,7 +174,7 @@ public class CameraShake : MonoBehaviour
         if (!Enabled || level.Success) return;
 
         var r = level.FailReason;
-        bool thrown = r == FailKind.PassengerEjected || r == FailKind.CargoLost || r == FailKind.Flipped;
+        bool thrown = r == FailKind.PassengerEjected || r == FailKind.PassengerInjured || r == FailKind.CargoLost || r == FailKind.Flipped;
         bool byImpact = level.Car != null && lastHitCar == level.Car && Time.time - lastHitTime <= impactWindow;
         if (thrown && byImpact) AddAt(ejectTrauma, lastHitPoint);
     }

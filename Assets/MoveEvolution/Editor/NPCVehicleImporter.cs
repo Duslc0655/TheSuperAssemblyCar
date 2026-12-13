@@ -8,7 +8,7 @@ public class NPCVehicleImporter : AssetPostprocessor
     const string Dir = "Assets/MoveEvolution/Resources/Vehicles/";
     bool IsOurs => assetPath.StartsWith(Dir);
 
-    public override uint GetVersion() => 2;
+    public override uint GetVersion() => 3;
 
     void OnPreprocessModel()
     {
@@ -17,6 +17,7 @@ public class NPCVehicleImporter : AssetPostprocessor
         mi.materialImportMode = ModelImporterMaterialImportMode.ImportViaMaterialDescription;
         mi.materialLocation = ModelImporterMaterialLocation.InPrefab;
         mi.addCollider = false;
+        mi.isReadable = true;   // NpcDamage 撞凹車身要改頂點；不開的話打包後讀不到網格
         mi.importCameras = false;
         mi.importLights = false;
         mi.importAnimation = false;

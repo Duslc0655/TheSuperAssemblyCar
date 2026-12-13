@@ -37,8 +37,15 @@ public class SizeLimitFrame : MonoBehaviour
 
     // ───────── 規則（出發實測的檢查也用這個） ─────────
 
-    public static int MinX(SizeLimit lim) { return -((lim.width - 1) / 2); }
-    public static int MinZ(SizeLimit lim) { return -((lim.length - 1) / 2); }
+    // 置中：寬度是偶數時剛好以原點左右對稱（10 格 = -5..4），奇數跟以前一樣
+    public static int MinX(SizeLimit lim) { return -(lim.width / 2); }
+    public static int MinZ(SizeLimit lim) { return -(lim.length / 2); }
+
+    /// <summary>零件佔的每一格都在框內。</summary>
+    public static bool InBounds(Vector3Int anchor, Vector3Int size, SizeLimit lim)
+    {
+        return InBounds(anchor, lim) && InBounds(anchor + size - Vector3Int.one, lim);
+    }
 
     public static bool InBounds(Vector3Int c, SizeLimit lim)
     {
@@ -56,7 +63,11 @@ public class SizeLimitFrame : MonoBehaviour
         var lim = VehicleClasses.Limit(order.vehicleClass);
         int n = 0;
         foreach (var b in bp.blocks)
-            if (!InBounds(new Vector3Int(b.x, b.y, b.z), lim)) n++;
+        {
+            var d = CarLibrary.FindPart(b.part);
+            var size = d != null ? d.FootprintFor(b.Rotation) : Vector3Int.one;
+            if (!InBounds(b.Anchor, size, lim)) n++;
+        }
         if (n == 0) return true;
         error = "有 " + n + " 個方塊超出紅框（" + VehicleClasses.Describe(order.vehicleClass) + "）";
         return false;
@@ -116,13 +127,15 @@ public class SizeLimitFrame : MonoBehaviour
         foreach (var kv in builder.Blocks)
         {
             Vector3Int c = kv.Key;
-            bool ok = InBounds(c, lim);
+            var bi = kv.Value != null ? kv.Value.GetComponent<BlockInfo>() : null;
+            Vector3Int sz = bi != null ? bi.size : Vector3Int.one;
+            bool ok = InBounds(c, sz, lim);
             if (!ok) outside++;
             Tint(kv.Value, !ok);
             count++;
-            minX = Mathf.Min(minX, c.x); maxX = Mathf.Max(maxX, c.x);
-            maxY = Mathf.Max(maxY, c.y);
-            minZ = Mathf.Min(minZ, c.z); maxZ = Mathf.Max(maxZ, c.z);
+            minX = Mathf.Min(minX, c.x); maxX = Mathf.Max(maxX, c.x + sz.x - 1);
+            maxY = Mathf.Max(maxY, c.y + sz.y - 1);
+            minZ = Mathf.Min(minZ, c.z); maxZ = Mathf.Max(maxZ, c.z + sz.z - 1);
         }
         if (tinted.Count > count + 32) PruneTints();
         OutsideCount = outside;
@@ -139,9 +152,7 @@ public class SizeLimitFrame : MonoBehaviour
         }
         if (g != null && g.activeSelf)
         {
-            Vector3 p = g.transform.position;
-            var gc = new Vector3Int(Mathf.FloorToInt(p.x / cs), Mathf.FloorToInt(p.y / cs), Mathf.FloorToInt(p.z / cs));
-            ghostOut = !InBounds(gc, lim);
+            ghostOut = !InBounds(builder.GhostAnchor, builder.GhostSize, lim);
         }
         SetGhostRed(g, ghostOut);
 
@@ -196,6 +207,7 @@ public class SizeLimitFrame : MonoBehaviour
         lastFrameColor = c;
         foreach (var r in edgeRenderers)
         {
+            if (r == null) continue;   // 切場景時紅框已經被拆掉
             var m = r.material;
             m.color = c;
             if (m.HasProperty("_EmissionColor"))

@@ -1,8 +1,10 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 // 零件類別。存檔（JSON 藍圖）用的是這裡的英文名字，改名會讓舊藍圖讀不到該零件。
 // 新零件一律加在最後面。
-public enum PartType { Body, Interior, Wheel, Suspension, Steering, Engine, Special, CargoBox, RainCover, CargoNet, Ballast, BigWheel }
+// BodyBeam、BodySmall、Suspension、Steering、RainCover、CargoNet、Ballast 目前沒用（保留名字，舊藍圖讀到會略過；操縱、懸吊、固定改成「配備」）
+public enum PartType { Body, Interior, Wheel, Suspension, Steering, Engine, Special, CargoBox, RainCover, CargoNet, Ballast, BigWheel, BodyHalf, BodyBeam, BodySmall }
 
 [System.Serializable]
 public class PartDef
@@ -39,7 +41,39 @@ public class PartDef
     public bool cargoNet;       // 固定網：相鄰的載物籃，急煞時貨物不會飛出去
     public int unlockCost;      // 要花多少點數解鎖，0 = 一開始就有
 
+    [Header("佔幾格（半格網格：車廠 1 格 = 0.5 m）")]
+    public Vector3Int footprint;   // 0 = 1×1×1。主體、輪胎 2×2×2；薄板 2×1×2（薄的那軸可以轉）
+    public bool rotatable;         // Q／E 換方向（薄板：平放、前後立、左右立）
+
     public bool IsWheel => type == PartType.Wheel || type == PartType.BigWheel;
+    public bool IsBodyPiece => type == PartType.BodyHalf || type == PartType.BodyBeam || type == PartType.BodySmall;
+    /// <summary>主體或車身零件（車漆會塗、提供負荷上限）。</summary>
+    public bool IsBodyLike => type == PartType.Body || IsBodyPiece;
+    public Vector3Int Footprint => footprint == Vector3Int.zero ? Vector3Int.one : footprint;
+
+    /// <summary>照方向算實際佔的格數（只有薄板會轉）。rot 是存在藍圖裡的方向。</summary>
+    public Vector3Int FootprintFor(Quaternion rot)
+    {
+        Vector3Int f = Footprint;
+        if (!rotatable) return f;
+        Vector3 v = rot * new Vector3(f.x, f.y, f.z);
+        return new Vector3Int(Mathf.Max(1, Mathf.Abs(Mathf.RoundToInt(v.x))), Mathf.Max(1, Mathf.Abs(Mathf.RoundToInt(v.y))), Mathf.Max(1, Mathf.Abs(Mathf.RoundToInt(v.z))));
+    }
+
+    /// <summary>薄板方向：thinAxis 0 = 左右立（薄的是 x）、1 = 平放、2 = 前後立。</summary>
+    public static Quaternion SlabRotation(int thinAxis)
+    {
+        return thinAxis == 0 ? Quaternion.Euler(0f, 0f, 90f) : thinAxis == 2 ? Quaternion.Euler(90f, 0f, 0f) : Quaternion.identity;
+    }
+
+    /// <summary>從 anchor（最小角）開始、size 大小的所有格子。</summary>
+    public static IEnumerable<Vector3Int> Cells(Vector3Int anchor, Vector3Int size)
+    {
+        for (int x = 0; x < size.x; x++)
+            for (int y = 0; y < size.y; y++)
+                for (int z = 0; z < size.z; z++)
+                    yield return anchor + new Vector3Int(x, y, z);
+    }
     public float WheelRadiusMul => wheelRadius > 0f ? wheelRadius : 1f;
 }
 
@@ -47,60 +81,42 @@ public static class PartCatalog
 {
     public static readonly PartDef[] All =
     {
-        new PartDef { type = PartType.Body, displayName = "主體", description = "車身骨架，每格提供 1 點負荷上限；放在座位上方可以遮雨，但會讓重心變高",
+        new PartDef { type = PartType.Body, displayName = "主體", description = "車身骨架（2×2×2），每塊提供 1 點負荷上限；放在座位上方可以遮雨，但會讓重心變高",
             color = new Color(0.75f, 0.75f, 0.80f), mass = 1.0f, strength = 60f,
             shape = PrimitiveType.Cube, scale = Vector3.one, euler = Vector3.zero,
-            loadCapacity = 1f, roof = true },
+            footprint = new Vector3Int(2, 2, 2), loadCapacity = 1f, roof = true },
 
-        new PartDef { type = PartType.Engine, displayName = "動力", description = "速度、爬坡力；很重，引擎聲讓舒適略降",
+        // 薄板：主體的一半厚（2×1×2），Q／E 換方向（平放、前後立、左右立），當地板、車門、車頂
+        new PartDef { type = PartType.BodyHalf, displayName = "薄板", description = "半塊厚的車身板（2×2×1）。Q／E 換方向（平放、直立），當地板、車門、車頂都可以",
+            color = new Color(0.75f, 0.75f, 0.80f), mass = 0.5f, strength = 45f,
+            shape = PrimitiveType.Cube, scale = Vector3.one, euler = Vector3.zero,
+            footprint = new Vector3Int(2, 1, 2), rotatable = true,
+            loadCapacity = 0.5f, roof = true },
+
+        new PartDef { type = PartType.Engine, displayName = "動力", description = "引擎（2×1×2）：速度、爬坡力；很重，放前面或後面會影響重心，引擎聲讓舒適略降",
             color = new Color(0.85f, 0.20f, 0.20f), mass = 3.0f, strength = 70f,
             shape = PrimitiveType.Cube, scale = Vector3.one, euler = Vector3.zero,
-            speed = 2f, comfort = -0.5f, load = 3f, roof = true },
+            footprint = new Vector3Int(2, 1, 2), speed = 2f, comfort = -0.5f, load = 3f, roof = true },
 
         new PartDef { type = PartType.Wheel, displayName = "輪胎", description = "一般輪胎，重心低；跨不過高台階",
             color = new Color(0.12f, 0.12f, 0.12f), mass = 1.5f, strength = 45f,
             shape = PrimitiveType.Cylinder, scale = new Vector3(1f, 0.25f, 1f), euler = new Vector3(0, 0, 90),
-            agility = 0.5f, speed = 0.5f, load = 1f },
+            footprint = new Vector3Int(2, 2, 2), agility = 0.5f, speed = 0.5f, load = 1f },
 
-        new PartDef { type = PartType.Interior, displayName = "乘客座椅", description = "坐一位乘客。上方沒東西遮就會淋到雨",
+        new PartDef { type = PartType.Interior, displayName = "乘客座椅", description = "坐一位乘客（1×2×1）。上方沒東西遮就會淋到雨",
             color = new Color(0.86f, 0.74f, 0.58f), mass = 1.0f, strength = 40f,
             shape = PrimitiveType.Cube, scale = new Vector3(0.9f, 0.6f, 0.9f), euler = Vector3.zero,
-            capacity = 1f, comfort = 1f, load = 2f, seats = 1 },
+            footprint = new Vector3Int(1, 2, 1), capacity = 1f, comfort = 1f, load = 2f, seats = 1 },
 
-        new PartDef { type = PartType.CargoBox, displayName = "載物籃", description = "放一件貨物。急煞時沒有固定網，貨物會飛出去",
+        new PartDef { type = PartType.CargoBox, displayName = "載物籃", description = "放一件貨物（1×1×1），相鄰的籃子會拼成一個大籃子。急煞時沒有「固定」配備，貨物會飛出去",
             color = new Color(0.55f, 0.40f, 0.25f), mass = 0.8f, strength = 40f,
             shape = PrimitiveType.Cube, scale = new Vector3(0.9f, 0.45f, 0.9f), euler = Vector3.zero,
             capacity = 1f, load = 1f, cargoSlots = 1 },
 
-        new PartDef { type = PartType.Suspension, displayName = "避震懸吊", description = "減少顛簸傳到乘客和貨物的 G 力；會增加重量",
-            color = new Color(0.95f, 0.78f, 0.20f), mass = 1.2f, strength = 50f,
-            shape = PrimitiveType.Cylinder, scale = new Vector3(0.45f, 0.45f, 0.45f), euler = Vector3.zero,
-            stability = 1f, comfort = 1f, load = 1f, suspension = 1f },
-
-        new PartDef { type = PartType.Steering, displayName = "操縱", description = "靈活、穩定",
-            color = new Color(0.55f, 0.35f, 0.85f), mass = 0.8f, strength = 40f,
-            shape = PrimitiveType.Cylinder, scale = new Vector3(0.8f, 0.08f, 0.8f), euler = new Vector3(70, 0, 0),
-            agility = 1f, stability = 1f, load = 1f },
-
-        new PartDef { type = PartType.RainCover, displayName = "防雨棚", description = "替下方的座位/貨物擋雨；但受風面積大增，強側風時像風帆",
-            color = new Color(0.30f, 0.65f, 0.85f), mass = 0.4f, strength = 25f,
-            shape = PrimitiveType.Cube, scale = new Vector3(1f, 0.1f, 1f), euler = Vector3.zero,
-            comfort = 0.5f, load = 1f, roof = true, sail = 1.5f },
-
-        new PartDef { type = PartType.CargoNet, displayName = "固定網", description = "裝在載物籃旁邊（上下左右前後相鄰），急煞時貨物不會飛出去",
-            color = new Color(0.20f, 0.75f, 0.45f), mass = 0.3f, strength = 30f,
-            shape = PrimitiveType.Cube, scale = new Vector3(0.95f, 0.15f, 0.95f), euler = Vector3.zero,
-            load = 0.5f, cargoNet = true, unlockCost = 15 },
-
-        new PartDef { type = PartType.Ballast, displayName = "配重塊", description = "很重。放在低處能壓低重心、抵抗側風；但加速和爬坡變慢",
-            color = new Color(0.30f, 0.30f, 0.32f), mass = 4.0f, strength = 90f,
-            shape = PrimitiveType.Cube, scale = new Vector3(0.85f, 0.55f, 0.85f), euler = Vector3.zero,
-            stability = 1.5f, speed = -0.5f, load = 1f, unlockCost = 20 },
-
         new PartDef { type = PartType.BigWheel, displayName = "越野大輪", description = "半徑 1.6 倍，跨得過台階和坑洞；但整台車被墊高，重心變高容易翻",
             color = new Color(0.20f, 0.17f, 0.12f), mass = 2.5f, strength = 60f,
             shape = PrimitiveType.Cylinder, scale = new Vector3(1f, 0.35f, 1f), euler = new Vector3(0, 0, 90),
-            agility = 0.3f, speed = 0.6f, comfort = 0.3f, load = 1.5f, wheelRadius = 1.6f, unlockCost = 35 },
+            footprint = new Vector3Int(2, 2, 2), agility = 0.3f, speed = 0.6f, comfort = 0.3f, load = 1.5f, wheelRadius = 1.6f, unlockCost = 35 },
     };
 
     public static PartDef Find(PartType t)

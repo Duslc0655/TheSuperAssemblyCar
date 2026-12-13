@@ -8,6 +8,8 @@ public class TrafficSpawner : MonoBehaviour
     public int bicycles = 3;
     public int motorcycles = 4;
     public int sedans = 6;
+    public int buses = 1;
+    public int trucks = 1;
     public float wreckLifetime = 12f;
     public float respawnClearRadius = 5f;
 
@@ -22,6 +24,8 @@ public class TrafficSpawner : MonoBehaviour
         for (int i = 0; i < bicycles; i++) kinds.Add(VehicleKind.Bicycle);
         for (int i = 0; i < motorcycles; i++) kinds.Add(VehicleKind.Motorcycle);
         for (int i = 0; i < sedans; i++) kinds.Add(VehicleKind.Sedan);
+        for (int i = 0; i < trucks; i++) kinds.Add(VehicleKind.Truck);
+        for (int i = 0; i < buses; i++) kinds.Add(VehicleKind.Bus);
         for (int i = kinds.Count - 1; i > 0; i--) { int j = Random.Range(0, i + 1); var t = kinds[i]; kinds[i] = kinds[j]; kinds[j] = t; }
 
         for (int i = 0; i < kinds.Count; i++)

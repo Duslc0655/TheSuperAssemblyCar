@@ -14,6 +14,8 @@ public class CityTraffic : MonoBehaviour
     public int bicycles = 6;
     public int motorcycles = 22;
     public int sedans = 22;
+    public int buses = 2;
+    public int trucks = 4;
 
     [Header("集中在玩家附近")]
     [Tooltip("這個物件附近不生成 NPC（例如玩家的車）；也是車流集中的中心。沒設就用主攝影機")]
@@ -51,6 +53,8 @@ public class CityTraffic : MonoBehaviour
         for (int i = 0; i < bicycles; i++) kinds.Add(VehicleKind.Bicycle);
         for (int i = 0; i < motorcycles; i++) kinds.Add(VehicleKind.Motorcycle);
         for (int i = 0; i < sedans; i++) kinds.Add(VehicleKind.Sedan);
+        for (int i = 0; i < trucks; i++) kinds.Add(VehicleKind.Truck);
+        for (int i = 0; i < buses; i++) kinds.Add(VehicleKind.Bus);
         foreach (var k in kinds)
         {
             var s = new Slot { kind = k };

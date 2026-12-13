@@ -193,7 +193,8 @@ public class LevelHud : MonoBehaviour
         bool late = level.Elapsed > level.TargetTime;
         info.text = "剩 " + level.DistanceToGoal.ToString("0") + " m　" +
                     (late ? "<color=#ff8a70>" : "") + Diagnosis.Clock(level.Elapsed) + (late ? "</color>" : "") + " / " + Diagnosis.Clock(level.TargetTime) +
-                    (level.OffRoute > 15f ? "　<color=#ffb050>偏離路線</color>" : "");
+                    (Time.time - level.LastRerouteTime < 2.5f ? "　<color=#7fd8ff>已重新規劃路線</color>"
+                     : level.NavOff > 15f ? "　<color=#ffb050>偏離路線</color>" : "");
 
         for (int i = 0; i < m.riders.Count && i < riderSlots.Count; i++)
         {

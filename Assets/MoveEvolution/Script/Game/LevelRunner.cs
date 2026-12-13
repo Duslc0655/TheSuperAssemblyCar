@@ -28,7 +28,7 @@ public class LevelRunner : MonoBehaviour
 
     public float ProgressS { get; private set; }
     public float OffRoute { get; private set; }
-    public float DistanceToGoal => Mathf.Max(0f, TotalLength - ProgressS);
+    public float DistanceToGoal => navLine != null ? NavRemaining : Mathf.Max(0f, TotalLength - ProgressS);
     public float Elapsed { get; private set; }
     public float TargetTime { get; private set; }
 
@@ -97,26 +97,34 @@ public class LevelRunner : MonoBehaviour
     void PlanRoute()
     {
         Transform body = Car.VehicleTransform;
+        TraceRoute(body.position, body.forward, planned);
+
+        cum.Clear();
+        cum.Add(0f);
+        for (int i = 1; i < planned.Count; i++) cum.Add(cum[i - 1] + Flat(planned[i] - planned[i - 1]));
+    }
+
+    /// <summary>從某個位置、朝某個方向，沿路網找到終點的最短路（車道點）。</summary>
+    bool TraceRoute(Vector3 pos, Vector3 heading, List<Vector3> outPts)
+    {
         int idx;
-        var r = RoadRoute.FromPosition(net, body.position, body.forward, 0.5f, 1f, out idx);
+        var r = RoadRoute.FromPosition(net, pos, heading, 0.5f, 1f, out idx);
+        if (r == null) return false;
         r.goalNode = goalNode;
-        planned.Clear();
-        planned.Add(new Vector3(body.position.x, r.Point(idx).y, body.position.z));
+        outPts.Clear();
+        outPts.Add(new Vector3(pos.x, r.Point(idx).y, pos.z));
         float len = 0f;
         for (int i = idx; i < idx + 4000 && len < 4000f; i++)
         {
             RoadRoute.Crossing c;
             if (r.NextCrossing(i, out c) && c.node == goalNode && i >= c.entry) break;
             Vector3 p = r.Point(i);
-            len += Vector3.Distance(planned[planned.Count - 1], p);
-            planned.Add(p);
+            len += Vector3.Distance(outPts[outPts.Count - 1], p);
+            outPts.Add(p);
             r.Trim(i);
         }
-        planned.Add(goalPos);
-
-        cum.Clear();
-        cum.Add(0f);
-        for (int i = 1; i < planned.Count; i++) cum.Add(cum[i - 1] + Flat(planned[i] - planned[i - 1]));
+        outPts.Add(goalPos);
+        return true;
     }
 
     public Vector3 PointAt(float s)
@@ -149,24 +157,132 @@ public class LevelRunner : MonoBehaviour
 
     static float Flat(Vector3 v) { v.y = 0f; return v.magnitude; }
 
+    // ───────── 動態導航線（像 Google 地圖）─────────
+    // 線從玩家車子接出去、開過的部分會消失；偏離或逆向開一陣子，就從目前位置重新規劃到終點的路。
+    // 注意：路上的事件（施工、小孩…）和進度判定仍然用一開始的 planned 路線，導航線只負責指路。
+
+    [Header("導航線")]
+    [Tooltip("離導航線超過這個距離（公尺）…")]
+    public float rerouteOffDistance = 9f;
+    [Tooltip("…持續這麼久（秒）就重新規劃")]
+    public float rerouteDelay = 0.8f;
+    [Tooltip("逆著導航方向開超過這麼久（秒）也重新規劃（例如迴轉了）")]
+    public float wrongWayDelay = 1.2f;
+    [Tooltip("兩次重新規劃之間至少隔幾秒")]
+    public float rerouteCooldown = 2.5f;
+
+    readonly List<Vector3> nav = new List<Vector3>();
+    readonly List<float> navCum = new List<float>();
+    LineRenderer navLine;
+    int navIdx, drawnFrom = -1;
+    float navT, offTimer, wrongTimer, lastReroute = -99f;
+    Vector3 lastCarPos; bool hasLastCarPos;
+    Vector3[] navBuf = new Vector3[0];
+
+    public float NavOff { get; private set; }            // 離導航線多遠（公尺）
+    public float NavRemaining { get; private set; }      // 照導航線還要開多遠
+    public float LastRerouteTime => lastReroute;
+    public int RerouteCount { get; private set; }
+
     void BuildNavLine()
     {
         var go = new GameObject("NavLine");
         go.transform.SetParent(transform, false);
-        var lr = go.AddComponent<LineRenderer>();
-        lr.useWorldSpace = true;
-        lr.widthMultiplier = 1.4f;
-        lr.sharedMaterial = LevelFx.Unlit(new Color(0.2f, 0.8f, 1f, 0.55f));
-        lr.numCornerVertices = 2;
-        lr.alignment = LineAlignment.TransformZ;
+        navLine = go.AddComponent<LineRenderer>();
+        navLine.useWorldSpace = true;
+        navLine.widthMultiplier = 1.4f;
+        navLine.sharedMaterial = LevelFx.Unlit(new Color(0.2f, 0.8f, 1f, 0.55f));
+        navLine.numCornerVertices = 2;
+        navLine.alignment = LineAlignment.TransformZ;
         go.transform.rotation = Quaternion.Euler(90f, 0f, 0f);   // 平躺在地上
+        navLine.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        navLine.receiveShadows = false;
+        SetNav(planned);
+        NavRemaining = TotalLength;
+    }
+
+    void SetNav(List<Vector3> pts)
+    {
+        nav.Clear(); nav.AddRange(pts);
+        navCum.Clear(); navCum.Add(0f);
+        for (int i = 1; i < nav.Count; i++) navCum.Add(navCum[i - 1] + Flat(nav[i] - nav[i - 1]));
+        navIdx = 0; navT = 0f; drawnFrom = -1;
+    }
+
+    void UpdateNav()
+    {
+        if (navLine == null || nav.Count < 2) return;
+        Transform body = Car != null ? Car.VehicleTransform : null;
+        if (body == null) return;
+        Vector3 p = body.position;
+        float dt = Mathf.Max(Time.deltaTime, 1e-4f);
+
+        // 速度方向（用位移算，不依賴哪種車的剛體）
+        Vector3 vel = hasLastCarPos ? (p - lastCarPos) / dt : Vector3.zero;
+        vel.y = 0f;
+        lastCarPos = p; hasLastCarPos = true;
+        float speed = vel.magnitude;
+
+        // 只往前找最近的點：開過的就不再回頭，線自然會被「吃掉」
+        float best = float.MaxValue; int bi = navIdx; float bt = navT;
+        int to = Mathf.Min(nav.Count - 2, navIdx + 40);
+        for (int i = navIdx; i <= to; i++)
+        {
+            Vector3 a = nav[i], b = nav[i + 1];
+            Vector3 ab = b - a; ab.y = 0f;
+            Vector3 ap = p - a; ap.y = 0f;
+            float t = ab.sqrMagnitude < 1e-6f ? 0f : Mathf.Clamp01(Vector3.Dot(ap, ab) / ab.sqrMagnitude);
+            if (i == navIdx) t = Mathf.Max(t, navT);
+            float d = (ap - ab * t).magnitude;
+            if (d < best) { best = d; bi = i; bt = t; }
+        }
+        navIdx = bi; navT = bt;
+        NavOff = best;
+        float done = navCum[bi] + (navCum[bi + 1] - navCum[bi]) * bt;
+        NavRemaining = Mathf.Max(0f, navCum[navCum.Count - 1] - done) + Mathf.Min(best, 30f);
+
+        // 偏離／逆向一陣子 → 從目前位置重新規劃
+        Vector3 seg = nav[bi + 1] - nav[bi]; seg.y = 0f;
+        bool far = best > rerouteOffDistance;
+        bool wrong = speed > 3f && seg.sqrMagnitude > 1e-4f && Vector3.Dot(vel / speed, seg.normalized) < -0.5f;
+        offTimer = far ? offTimer + Time.deltaTime : 0f;
+        wrongTimer = wrong ? wrongTimer + Time.deltaTime : 0f;
+        bool nearGoal = Flat(goalPos - p) < finishRadius * 1.5f;
+        if (!nearGoal && Time.time - lastReroute > rerouteCooldown && (offTimer > rerouteDelay || wrongTimer > wrongWayDelay))
+        {
+            Vector3 heading = speed > 1f ? vel : body.forward;
+            heading.y = 0f;
+            Reroute(p, heading);
+        }
+
+        DrawNav(p);
+    }
+
+    void Reroute(Vector3 pos, Vector3 heading)
+    {
+        lastReroute = Time.time;
+        offTimer = wrongTimer = 0f;
         var pts = new List<Vector3>();
-        for (float s = 0f; s <= TotalLength; s += 2f) pts.Add(PointAt(s) + Vector3.up * 0.25f);
-        pts.Add(goalPos + Vector3.up * 0.25f);
-        lr.positionCount = pts.Count;
-        lr.SetPositions(pts.ToArray());
-        lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-        lr.receiveShadows = false;
+        if (!TraceRoute(pos, heading, pts) || pts.Count < 2) return;
+        SetNav(pts);
+        RerouteCount++;
+    }
+
+    void DrawNav(Vector3 carPos)
+    {
+        bool rebuilt = drawnFrom != navIdx;
+        if (rebuilt)
+        {
+            int n = 1 + (nav.Count - (navIdx + 1));
+            if (navBuf.Length != n) navBuf = new Vector3[n];
+            for (int i = navIdx + 1, k = 1; i < nav.Count; i++, k++) navBuf[k] = nav[i] + Vector3.up * 0.25f;
+            drawnFrom = navIdx;
+        }
+        // 第一個點永遠接在車子底下
+        float y = Mathf.Lerp(nav[navIdx].y, nav[Mathf.Min(navIdx + 1, nav.Count - 1)].y, navT);
+        navBuf[0] = new Vector3(carPos.x, y + 0.25f, carPos.z);
+        if (rebuilt) { navLine.positionCount = navBuf.Length; navLine.SetPositions(navBuf); }
+        else navLine.SetPosition(0, navBuf[0]);   // 只動車子底下那一點，不用每格重送整條線
     }
 
     void BuildGoalMarker()
@@ -201,6 +317,7 @@ public class LevelRunner : MonoBehaviour
         if (!started || Finished) return;
         Elapsed += Time.deltaTime;
         TrackProgress();
+        UpdateNav();
         DriveAssist();
     }
 

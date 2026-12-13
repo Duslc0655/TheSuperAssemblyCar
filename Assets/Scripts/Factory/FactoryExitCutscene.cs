@@ -268,8 +268,10 @@ public class FactoryExitCutscene : MonoBehaviour
         barBottom.pivot = new Vector2(0.5f, 0f);
         barBottom.anchoredPosition = Vector2.zero; barBottom.sizeDelta = Vector2.zero;
 
+        // 有接委託就用委託人的名字（OrderBook 可能還是上一張訂單）
+        var cm = TestDriveSession.CurrentCommission;
         var order = OrderBook.Current;
-        string title = order != null ? order.customer + " 的訂單｜出車" : "出車";
+        string title = cm != null ? cm.client + " 的委託｜出車" : order != null ? order.customer + " 的訂單｜出車" : "出車";
         var t = UiKit.Label(barBottom, "Title", title, 34, FontStyle.Bold, Color.white, TextAnchor.MiddleLeft);
         t.rectTransform.anchorMin = Vector2.zero; t.rectTransform.anchorMax = Vector2.one;
         t.rectTransform.offsetMin = new Vector2(60f, 0f); t.rectTransform.offsetMax = new Vector2(-60f, 0f);

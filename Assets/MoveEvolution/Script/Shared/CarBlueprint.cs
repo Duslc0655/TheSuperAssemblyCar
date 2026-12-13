@@ -15,6 +15,8 @@ public class CarBlueprint
 {
     public string name = "NewCar";
     public int version = 1;
+    public int paint;       // 車漆（CarDecor.Paints 的編號，0 = 原色）
+    public int sticker;     // 貼紙（CarDecor.Stickers 的編號，0 = 不貼）
     public List<BlueprintBlock> blocks = new List<BlueprintBlock>();
 }
 

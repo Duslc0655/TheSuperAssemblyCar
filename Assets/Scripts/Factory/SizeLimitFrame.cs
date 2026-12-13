@@ -5,7 +5,7 @@ using UnityEngine.InputSystem;
 /// <summary>
 /// 組裝時的尺寸紅框：依目前訂單的車型（汽車／機車）限制寬度、高度、長度。
 /// 紅框固定在格子中央（左右、前後都以原點置中，從地面往上算）。
-///   H：切換「只在超出時顯示」（預設）／「常駐顯示」
+///   H：切換「常駐顯示」（預設）／「只在超出時顯示」
 /// 紅框外不能放零件（GridBuilder.placeCheck）。預覽方塊在框外時會變紅。
 /// 換訂單或讀檔後若有方塊在框外：紅框閃爍、那些方塊變紅，也不能出發實測。
 /// 由 FactoryMenu 自動加上。
@@ -15,8 +15,8 @@ public class SizeLimitFrame : MonoBehaviour
     public GridBuilder builder;
     public float lineWidth = 0.06f;
 
-    // 預設隱藏（只在超出或預覽方塊在框外時出現），H 切換成常駐；切到城市再回來也記得
-    public static bool AlwaysShow = false;
+    // 預設常駐顯示；H 切換成「只在超出或預覽方塊在框外時出現」；切到城市再回來也記得
+    public static bool AlwaysShow = true;
 
     static readonly Color FrameColor = new Color(0.95f, 0.12f, 0.10f);
     static readonly Color OutTint = new Color(1f, 0.15f, 0.12f);

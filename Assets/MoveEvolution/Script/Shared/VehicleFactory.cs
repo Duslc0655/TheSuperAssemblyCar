@@ -34,6 +34,8 @@ public static class VehicleFactory
             blocks[cell] = go;
         }
 
+        CarDecor.Apply(blocks, bp.paint, bp.sticker, cellSize);   // 車漆、貼紙（只影響外觀）
+
         VehicleDriver driver = root.AddComponent<VehicleDriver>();
         driver.showHud = playerControlled;
         if (!driver.Build(blocks)) { Object.Destroy(root); return null; }

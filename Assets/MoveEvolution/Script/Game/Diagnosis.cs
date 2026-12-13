@@ -108,7 +108,9 @@ public static class Diagnosis
             case FailKind.PassengerEjected:
             {
                 TripMonitor.Rider who = null;
-                foreach (var r in m.riders) if (who == null || r.peakG > who.peakG) who = r;
+                // 被甩出去的那位（外觀已經脫離車子、有 Rigidbody）；找不到才用 G 力最大的
+                foreach (var r in m.riders) if (r.visual != null && r.visual.GetComponent<Rigidbody>() != null) { who = r; break; }
+                if (who == null) foreach (var r in m.riders) if (who == null || r.peakG > who.peakG) who = r;
                 c.icon = UiIcon.FaceDizzy;
                 c.title = (who != null ? who.spec.name : "乘客") + " 飛出去了";
                 c.fix = "加避震、減速，別撞到東西";

@@ -38,6 +38,21 @@ public class GridBuilder : MonoBehaviour
     /// <summary>主體最多幾格（訂單給的上限）；0 或沒設定 = 不限。用來給超載時正確的提示。</summary>
     public System.Func<int> bodyLimit;
 
+    // ───── 給車廠組裝畫面（AssemblyHud）用 ─────
+    /// <summary>false = 不畫左邊的舊零件面板（車廠用 AssemblyHud 的新介面）。</summary>
+    public bool drawPanel = true;
+    /// <summary>外觀：車漆、貼紙（CarDecor 的編號），只影響樣子。</summary>
+    public int paint, sticker;
+    public int SelectedIndex => selected;
+    public string Hint { get { return hint; } set { hint = value; } }
+    public void SelectPart(int index) { Select(index); }
+    public void ToggleTestDriveFromUI() { ToggleTestDrive(); }
+    public VehicleStats Stats => CurrentStats();
+    public VehicleProfile Profile => CurrentProfile();
+    public int Count(PartType t) { return CountOf(t); }
+    public void SetLook(int newPaint, int newSticker) { paint = newPaint; sticker = newSticker; RefreshDecor(); }
+    void RefreshDecor() { if (!testDriving) CarDecor.Apply(blocks, paint, sticker, cellSize); }
+
     void Start()
     {
         cam = Camera.main;
@@ -77,7 +92,7 @@ public class GridBuilder : MonoBehaviour
             if (prof.cargoSlots < c.cargo.Count) { error = "這趟有 " + c.cargo.Count + " 件貨物，車上只有 " + prof.cargoSlots + " 個載物籃"; return false; }
         }
 
-        bp = new CarBlueprint { name = string.IsNullOrWhiteSpace(carName) ? "MyCar" : carName };
+        bp = new CarBlueprint { name = string.IsNullOrWhiteSpace(carName) ? "MyCar" : carName, paint = paint, sticker = sticker };
         foreach (var kv in blocks)
         {
             PartDef d = kv.Value.GetComponent<BlockInfo>().def;
@@ -101,6 +116,7 @@ public class GridBuilder : MonoBehaviour
         if (bp == null) return;
         if (testDriving) ToggleTestDrive();
         ClearAll();
+        paint = bp.paint; sticker = bp.sticker;
         foreach (var b in bp.blocks)
         {
             PartDef def = CarLibrary.FindPart(b.part);
@@ -230,6 +246,7 @@ public class GridBuilder : MonoBehaviour
             ClearAll();
             foreach (var item in savedLayout) PlaceBlock(item.Key, item.Value);
             testDriving = false;
+            RefreshDecor();
         }
     }
 
@@ -239,7 +256,7 @@ public class GridBuilder : MonoBehaviour
     {
         if (blocks.Count == 0) { hint = "沒有方塊可以存"; return; }
 
-        var bp = new CarBlueprint { name = carName };
+        var bp = new CarBlueprint { name = carName, paint = paint, sticker = sticker };
         foreach (var kv in blocks)
         {
             PartDef d = kv.Value.GetComponent<BlockInfo>().def;
@@ -256,6 +273,7 @@ public class GridBuilder : MonoBehaviour
         if (bp == null) { hint = "找不到：" + carName; return; }
 
         ClearAll();
+        paint = bp.paint; sticker = bp.sticker;
         int n = 0, skipped = 0;
         foreach (var b in bp.blocks)
         {
@@ -308,6 +326,7 @@ public class GridBuilder : MonoBehaviour
         b.name = def.displayName + " " + cell.x + "," + cell.y + "," + cell.z;
         blocks[cell] = b;
         cells[b] = cell;
+        RefreshDecor();
     }
 
     void RemoveBlock(Vector3Int cell)
@@ -317,6 +336,7 @@ public class GridBuilder : MonoBehaviour
         blocks.Remove(cell);
         cells.Remove(b);
         Destroy(b);
+        RefreshDecor();
     }
 
     Vector3 CellToWorld(Vector3Int c) { return (new Vector3(c.x, c.y, c.z) + Vector3.one * 0.5f) * cellSize; }
@@ -415,6 +435,7 @@ public class GridBuilder : MonoBehaviour
 
     void OnGUI()
     {
+        if (!drawPanel) { panelRect = new Rect(); return; }   // 車廠：介面交給 AssemblyHud
         var btn = new GUIStyle(GUI.skin.button) { fontSize = 15, alignment = TextAnchor.MiddleLeft };
         var lbl = new GUIStyle(GUI.skin.label) { fontSize = 14, wordWrap = true };
         lbl.normal.textColor = Color.white;

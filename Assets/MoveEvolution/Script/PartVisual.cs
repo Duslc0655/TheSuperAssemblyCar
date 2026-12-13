@@ -25,6 +25,22 @@ public class PartVisual : MonoBehaviour
         }
     }
 
+    /// <summary>換掉「原本的顏色」（車漆用）：馬上套用，之後紅框染色還原時也回到這個顏色。</summary>
+    public void SetBase(Color c)
+    {
+        if (renderers == null) return;
+        for (int i = 0; i < renderers.Length; i++)
+        {
+            if (renderers[i] == null) continue;
+            var mats = renderers[i].materials;
+            for (int k = 0; k < mats.Length && k < original[i].Length; k++)
+            {
+                original[i][k] = c;
+                mats[k].color = c;
+            }
+        }
+    }
+
     /// <summary>tint 為 null 時還原原本顏色；否則往 tint 混 amount（0–1）。</summary>
     public void SetTint(Color? tint, float amount)
     {

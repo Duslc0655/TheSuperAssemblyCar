@@ -62,6 +62,7 @@ public class TitleScreen : MonoBehaviour
 
     void Build()
     {
+        if (UiKit.Comic) { BuildComic(); return; }
         font = LoadFont();
 
         var canvasGO = new GameObject("TitleCanvas",
@@ -101,6 +102,62 @@ public class TitleScreen : MonoBehaviour
         cb.fadeDuration = 0.08f;
         btn.colors = cb;
         Stretch(NewText("Label", btnRect, startLabel, 54, FontStyle.Bold, Color.white));
+        btn.onClick.AddListener(OnStartPressed);
+    }
+
+    // 漫畫封面版：米白紙＋墨線分格框、黃色爆炸星星、歪歪的大標題、紅色標籤、天氣圖示
+    void BuildComic()
+    {
+        font = UiKit.Font;
+        var canvas = UiKit.NewCanvas("TitleCanvas", 100);
+        canvas.transform.SetParent(transform, false);
+        group = canvas.gameObject.AddComponent<CanvasGroup>();
+        var root = canvas.transform;
+
+        // 紙（分格框由 UiKit 的 ComicFrame 蓋在最上層）
+        var paper = NewUI("Paper", root);
+        Stretch(paper);
+        paper.gameObject.AddComponent<Image>().color = new Color(0.99f, 0.93f, 0.78f, 1f);
+
+        // 爆炸星星（三個轉不同角度的方塊疊起來）
+        var burst = NewUI("Burst", root);
+        Place(burst, new Vector2(0, 170), new Vector2(10, 10));
+        burst.localScale = new Vector3(2.3f, 0.72f, 1f);   // 整顆壓扁成橢圓形
+        for (int i = 0; i < 3; i++)
+        {
+            var sq = UiKit.Panel(burst, "Star" + i, new Color(1f, 0.82f, 0.22f, 1f));
+            UiKit.Anchor(sq.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(360, 360));
+            sq.rectTransform.localRotation = Quaternion.Euler(0, 0, i * 30f);
+        }
+
+        // 大標題（歪一點、黃字粗黑邊＋硬陰影）
+        var titleT = UiKit.Label(root, "Title", title, 140, FontStyle.Normal, Color.white);
+        UiKit.Anchor(titleT.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 165), new Vector2(1700, 220));
+        titleT.horizontalOverflow = HorizontalWrapMode.Overflow;
+        titleT.color = new Color(1f, 0.86f, 0.25f, 1f);
+        titleT.rectTransform.localRotation = Quaternion.Euler(0, 0, 3f);
+        foreach (var o in titleT.GetComponents<Outline>()) Destroy(o);
+        var ol = titleT.gameObject.AddComponent<Outline>(); ol.effectColor = UiKit.Ink; ol.effectDistance = new Vector2(6f, -6f);
+        var sh = titleT.gameObject.AddComponent<Shadow>(); sh.effectColor = new Color(0.85f, 0.25f, 0.18f, 1f); sh.effectDistance = new Vector2(10f, -12f);
+
+        // 紅色標籤：中文副標
+        var tag = UiKit.Panel(root, "Tag", new Color(0.85f, 0.22f, 0.18f, 1f));
+        UiKit.Anchor(tag.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(380, 30), new Vector2(300, 84));
+        tag.rectTransform.localRotation = Quaternion.Euler(0, 0, -6f);
+        var tagT = UiKit.Label(tag.rectTransform, "T", subtitle, 52, FontStyle.Normal, Color.white);
+        UiKit.Stretch(tagT.rectTransform);
+
+        // 世界觀一句話＋天氣圖示
+        var line = UiKit.Label(root, "Tagline", "天氣調節塔壞掉的怪天鎮——今天，也只有你的車廠拼得出撐得過去的車。", 30, FontStyle.Normal, UiKit.Ink);
+        UiKit.Anchor(line.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -70), new Vector2(1500, 50));
+        var icons = new[] { UiIcon.Rain, UiIcon.Wind, UiIcon.Flood };
+        var cols = new[] { IconKit.RainColor, IconKit.WindColor, IconKit.FloodColor };
+        for (int i = 0; i < 3; i++)
+            IconKit.Add(root, icons[i], cols[i], new Vector2(0.5f, 0.5f), new Vector2(-110 + i * 110, -140), 80f);
+
+        // 遊戲開始
+        var btn = UiKit.Button(root, "StartButton", startLabel, 56, new Color(0.16f, 0.58f, 0.30f, 1f));
+        UiKit.Anchor((RectTransform)btn.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -290), new Vector2(460, 120));
         btn.onClick.AddListener(OnStartPressed);
     }
 

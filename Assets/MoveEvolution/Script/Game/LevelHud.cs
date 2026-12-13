@@ -41,6 +41,7 @@ public class LevelHud : MonoBehaviour
     Text diagLabel;
     float letter, letterTarget, capAlpha, capTarget, diagAlpha, diagTarget;
     const float LetterboxH = 130f;
+    FailCaption funny;   // 失敗大字卡（運鏡結束後蓋上來）
 
     public void Setup(LevelRunner lv)
     {
@@ -257,6 +258,8 @@ public class LevelHud : MonoBehaviour
         if (mapCam != null) mapCam.enabled = false;
 
         BuildCinematicUi();
+        funny = gameObject.AddComponent<FailCaption>();
+        funny.Begin(level, canvas);
         letterTarget = 1f;
         capTarget = 1f;
 
@@ -302,6 +305,7 @@ public class LevelHud : MonoBehaviour
         capTarget = 0f;
         diagTarget = 1f;
         if (diagBtn != null) diagBtn.gameObject.SetActive(true);
+        if (funny != null) funny.Show();
     }
 
     void AnimateCinematicUi(float dt)
@@ -321,6 +325,7 @@ public class LevelHud : MonoBehaviour
         if (resultPanel == null) BuildResult();
         else resultPanel.SetActive(!resultPanel.activeSelf);
         if (diagLabel != null) diagLabel.text = resultPanel.activeSelf ? "收起診斷" : "查看診斷";
+        if (funny != null) funny.SetVisible(!resultPanel.activeSelf);
         if (diagBtn != null) diagBtn.transform.SetAsLastSibling();   // 按鈕要蓋在結算面板上面
     }
 

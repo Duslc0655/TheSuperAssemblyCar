@@ -637,6 +637,8 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
             if (w.knuckle != null) Destroy(w.knuckle.gameObject);
     }
 
+    GUIStyle hudBox;
+
     void OnGUI()
     {
         if (!showHud || mainChunk == null) return;
@@ -646,16 +648,36 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
                     : CountDriveWheels() == 0 ? "主車體沒有輪胎"
                     : (useFuel && Fuel <= 0f) ? "沒油了"
                     : null;
-        float w = 300f;
-        float h = 46f + (useFuel ? 22f : 0f) + (warn != null ? 26f : 0f);
-        Rect r = new Rect((Screen.width - w) / 2f, Screen.height - h - 10f, w, h);
-        GUI.Box(r, "");
+        // 漫畫風（UiKit.Comic）：米白圓角框＋墨線＋右下硬陰影、粉圓字型，放在分格框上面
+        bool comic = UiKit.Comic;
+        float ui = Screen.height / 1080f;   // 跟 uGUI 一樣以 1080p 為準縮放
+        float w = 300f * (comic ? ui * 1.35f : 1f);
+        float h = (46f + (useFuel ? 22f : 0f) + (warn != null ? 26f : 0f)) * (comic ? ui * 1.35f : 1f);
+        float bottom = comic ? (UiKit.FrameGutter + UiKit.FrameLine + 24f) * ui : 10f;
+        Rect r = new Rect((Screen.width - w) / 2f, Screen.height - h - bottom, w, h);
+        if (comic)
+        {
+            if (hudBox == null)
+            {
+                hudBox = new GUIStyle();
+                hudBox.normal.background = UiKit.InkSprite.texture;
+                hudBox.border = new RectOffset(14, 14, 14, 14);
+            }
+            var old = GUI.backgroundColor;
+            GUI.backgroundColor = new Color(0f, 0f, 0f, 0.45f);
+            GUI.Box(new Rect(r.x + 5f * ui, r.y + 5f * ui, r.width, r.height), "", hudBox);   // 硬陰影
+            GUI.backgroundColor = new Color(1f, 0.96f, 0.88f, 1f);
+            GUI.Box(r, "", hudBox);
+            GUI.backgroundColor = old;
+        }
+        else GUI.Box(r, "");
 
-        var lbl = new GUIStyle(GUI.skin.label) { fontSize = 22, alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
-        lbl.normal.textColor = Color.white;
-        float y = r.y + 8f;
-        GUI.Label(new Rect(r.x, y, w, 30), CurrentSpeedKmh.ToString("0") + " km/h", lbl);
-        y += 36f;
+        var lbl = new GUIStyle(GUI.skin.label) { fontSize = comic ? Mathf.RoundToInt(32 * ui) : 22, alignment = TextAnchor.MiddleCenter, fontStyle = comic ? FontStyle.Normal : FontStyle.Bold };
+        if (comic) lbl.font = UiKit.Font;
+        lbl.normal.textColor = comic ? UiKit.Ink : Color.white;
+        float y = r.y + 8f * (comic ? ui : 1f);
+        GUI.Label(new Rect(r.x, y, w, 30 * (comic ? ui * 1.35f : 1f)), CurrentSpeedKmh.ToString("0") + " km/h", lbl);
+        y += 36f * (comic ? ui * 1.35f : 1f);
 
         if (useFuel)
         {
@@ -672,7 +694,8 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
         if (warn != null)
         {
             var wl = new GUIStyle(lbl) { fontSize = 16, fontStyle = FontStyle.Normal };
-            wl.normal.textColor = new Color(1f, 0.55f, 0.45f);
+            wl.normal.textColor = comic ? new Color(0.8f, 0.2f, 0.15f) : new Color(1f, 0.55f, 0.45f);
+            if (comic) wl.fontSize = Mathf.RoundToInt(18 * ui);
             GUI.Label(new Rect(r.x, y - 4f, w, 24), warn, wl);
         }
     }

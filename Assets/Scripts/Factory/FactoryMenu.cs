@@ -10,6 +10,7 @@ using UnityEngine.InputSystem;
 // 負荷：零件「用掉」負荷、主體「提供」負荷上限（每格 +1），所以訂單的主體上限 = 這台車最多能撐的負荷；
 // 放零件時如果會超過這個數字就直接擋下來，避免卡在「主體不能再放、又超載不能出發」。
 // 操作說明預設只有一行按鍵提示，F1 展開完整說明。
+// 組裝時的畫面改由 AssemblyHud 負責（上方負荷條、右上委託卡、下方零件分頁、右下 GO），右側選單收起來。
 public class FactoryMenu : MonoBehaviour
 {
     public float cameraMaxDistance = 14f;   // 讓攝影機不要拉出廠房外
@@ -55,6 +56,14 @@ public class FactoryMenu : MonoBehaviour
     Vector2 lastScreen;
     string lastText;
     Mode mode = Mode.None;
+    AssemblyHud hud;
+
+    // ───── 給 AssemblyHud 用 ─────
+    public bool InAssembly => mode == Mode.Assembly;
+    public void OpenOrders() { SetMode(Mode.Orders); }
+    public void DepartFromUI() { Depart(); }
+    public void ToggleDriveFromUI() { ToggleDrive(); }
+    public static string DriveLabel => TestDriveSession.NpcDrive ? "駕駛：NPC 自動" : "駕駛：玩家親駕";
 
     void Awake()
     {
@@ -90,6 +99,9 @@ public class FactoryMenu : MonoBehaviour
 
         UiKit.EnsureEventSystem();
         Build();
+        if (builder != null) builder.drawPanel = false;   // 不畫舊的左邊面板
+        hud = gameObject.AddComponent<AssemblyHud>();
+        hud.Init(this, builder);
         // 從城市實測回來就直接回到組裝
         // 接著上次的委託（尺寸紅框、檢查表跟著它）
         var cm = TestDriveSession.CurrentCommission;
@@ -176,7 +188,7 @@ public class FactoryMenu : MonoBehaviour
     void RefreshDrive()
     {
         var t = driveBtn.GetComponentInChildren<Text>();
-        if (t != null) t.text = TestDriveSession.NpcDrive ? "駕駛：NPC 自動" : "駕駛：玩家親駕";
+        if (t != null) t.text = DriveLabel;
     }
 
     void ToggleDrive()
@@ -202,6 +214,7 @@ public class FactoryMenu : MonoBehaviour
 
     void Flash(string msg)
     {
+        if (mode == Mode.Assembly && hud != null) { hud.Flash(msg); return; }
         hint.text = msg;
         hintBg.gameObject.SetActive(true);
         lastText = null;
@@ -493,12 +506,13 @@ public class FactoryMenu : MonoBehaviour
     // 組裝時，畫面上方：預設一行按鍵提示（F1 展開完整說明＋紅框狀態）；有方塊超出紅框時一定會提醒
     void Update()
     {
-        if (reqBox != null && reqBox.activeSelf != (mode == Mode.Assembly)) reqBox.SetActive(mode == Mode.Assembly);
-        if (mode == Mode.Assembly) RefreshChecklist();
-
         var kb = Keyboard.current;
-        if (mode == Mode.Assembly && kb != null && kb.f1Key.wasPressedThisFrame && GUIUtility.keyboardControl == 0)
-            guideOpen = !guideOpen;
+        if (mode == Mode.Assembly)
+        {
+            // 組裝畫面交給 AssemblyHud（F1 開關說明）
+            if (kb != null && kb.f1Key.wasPressedThisFrame && GUIUtility.keyboardControl == 0 && hud != null) hud.ToggleGuide();
+            return;
+        }
 
         if (mode != Mode.Assembly || Time.unscaledTime < flashUntil) return;
         string s;
@@ -522,6 +536,7 @@ public class FactoryMenu : MonoBehaviour
         UiKit.SetButtonColor(ordersBtn, m == Mode.Orders ? activeColor : itemColor);
         UiKit.SetButtonColor(assemblyBtn, m == Mode.Assembly ? activeColor : itemColor);
         ordersPanel.SetActive(m == Mode.Orders);
+        menuRect.gameObject.SetActive(m != Mode.Assembly);   // 組裝時右側選單收起來（AssemblyHud 有「訂單」和 GO）
         if (m == Mode.Orders) ShowGrid();
         if (builder != null) builder.enabled = m == Mode.Assembly;
 
@@ -538,7 +553,7 @@ public class FactoryMenu : MonoBehaviour
                 hint.text = "從右邊選單選擇要做的事";
                 break;
         }
-        hintBg.gameObject.SetActive(hint.text.Length > 0);
+        hintBg.gameObject.SetActive(m != Mode.Assembly && hint.text.Length > 0);
         lastText = null;   // 讓 LateUpdate 重新排版
     }
 

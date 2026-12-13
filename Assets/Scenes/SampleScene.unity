@@ -39477,8 +39477,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 0d0cc6eba6a04954b966576f0613eec9, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::TitleScreen
-  title: "\u79FB\u52D5\u6F14\u5316"
-  subtitle: Super Assembly Car
+  title: Super Assembly Car
+  subtitle: "\u62DA\u597D\u8ECA"
   startLabel: "\u904A\u6232\u958B\u59CB"
   clothColor: {r: 0.45, g: 0.45, b: 0.45, a: 1}
   buttonColor: {r: 0.22, g: 0.22, b: 0.22, a: 1}

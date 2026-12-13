@@ -1,9 +1,201 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-/// <summary>物理痛點診斷書：把這一趟的數據翻成「為什麼失敗、下次怎麼改」。</summary>
+/// <summary>
+/// 物理痛點診斷書：把這一趟的數據翻成「為什麼失敗、下次怎麼改」。
+///   Cards()：結算畫面用的最多 3 張問題卡（圖示＋一句原因＋一句建議）
+///   Build()：完整數據清單（結算畫面按「詳細數據」才看得到）
+/// </summary>
 public static class Diagnosis
 {
+    public struct Card
+    {
+        public UiIcon icon;
+        public Color color;
+        public string title;
+        public string detail;
+        public string fix;
+    }
+
+    static readonly Color Bad = new Color(0.85f, 0.30f, 0.25f);
+    static readonly Color Warn = new Color(0.90f, 0.60f, 0.15f);
+    static readonly Color Good = new Color(0.25f, 0.65f, 0.35f);
+
+    // ───────── 問題卡 ─────────
+
+    public static List<Card> Cards(LevelRunner lv)
+    {
+        var list = new List<Card>();
+        var m = lv.Monitor;
+        var spec = lv.Spec;
+        if (!lv.Success) list.Add(FailCard(lv));
+
+        // 還有誰不舒服（失敗卡已經講過的那位不重複）
+        foreach (var r in m.riders)
+        {
+            if (list.Count >= 3) break;
+            if (r.comfort >= 60f) continue;
+            if (!lv.Success && lv.FailReason == FailKind.PassengerComfort && r.comfort <= 0f) continue;
+            string why = Worst(r.lossBump, r.lossBrake, r.lossRain);
+            list.Add(new Card
+            {
+                icon = IconKit.Face(r.comfort), color = Warn,
+                title = r.spec.name + " 不太舒服",
+                detail = "舒適度 " + r.comfort.ToString("0") + "%" + (why != null ? "，主要是" + why : ""),
+                fix = RiderFix(why)
+            });
+        }
+        foreach (var l in m.loads)
+        {
+            if (list.Count >= 3) break;
+            if (l.integrity >= 60f) continue;
+            if (!lv.Success && l.integrity <= 0f &&
+                (lv.FailReason == FailKind.CargoBroken || lv.FailReason == FailKind.CargoWet)) continue;
+            string why = Worst(l.lossBump, l.lossBrake, l.lossRain);
+            list.Add(new Card
+            {
+                icon = why == "淋雨" ? UiIcon.Rain : UiIcon.Cargo, color = Warn,
+                title = l.spec.name + " 受損",
+                detail = "完整度 " + l.integrity.ToString("0") + "%" + (why != null ? "，主要是" + why : ""),
+                fix = CargoFix(why, l.secured)
+            });
+        }
+
+        if (!spec.allMustOk && list.Count < 3)
+        {
+            var o = lv.commission.Order;
+            var miss = new List<string>();
+            if (o.musts != null)
+                for (int i = 0; i < o.musts.Length; i++)
+                    if (!spec.mustOk[i]) miss.Add(OrderText.Name(o.musts[i].stat) + " " + spec.stats[o.musts[i].stat].ToString("0.#") + "/" + o.musts[i].value.ToString("0.#"));
+            list.Add(new Card { icon = UiIcon.Car, color = Bad, title = "必須條件沒達到", detail = string.Join("、", miss) + "（算差評）", fix = "回車廠照「必須」換零件" });
+        }
+
+        if (lv.Success)
+        {
+            if (spec.matchPercent < 70f && list.Count < 3)
+                list.Add(new Card { icon = UiIcon.Car, color = Warn, title = "需求符合度 " + Mathf.RoundToInt(spec.matchPercent) + "%",
+                                    detail = "低於 70%，少一顆星", fix = "照委託的「希望」性能換零件" });
+            if (lv.Elapsed > lv.TargetTime && list.Count < 3)
+                list.Add(new Card { icon = UiIcon.Clock, color = Warn, title = "超時",
+                                    detail = Clock(lv.Elapsed) + " / 目標 " + Clock(lv.TargetTime), fix = "路熟了可以開快一點（準時 +5 點）" });
+            if (list.Count == 0)
+                list.Add(new Card { icon = UiIcon.FaceHappy, color = Good, title = "完美送達",
+                                    detail = "乘客舒服、貨物完好", fix = "接下一位委託吧" });
+        }
+        if (list.Count > 3) list.RemoveRange(3, list.Count - 3);
+        return list;
+    }
+
+    static Card FailCard(LevelRunner lv)
+    {
+        var m = lv.Monitor;
+        var p = lv.Profile;
+        var c = new Card { color = Bad, detail = lv.FailDetail };
+        switch (lv.FailReason)
+        {
+            case FailKind.PassengerComfort:
+            {
+                TripMonitor.Rider worst = null;
+                foreach (var r in m.riders) if (worst == null || r.comfort < worst.comfort) worst = r;
+                string why = worst != null ? Worst(worst.lossBump, worst.lossBrake, worst.lossRain) : null;
+                c.icon = UiIcon.FaceSad;
+                c.title = (worst != null ? worst.spec.name : "乘客") + " 受不了了";
+                c.detail = "舒適度歸零" + (why != null ? "，主要是" + why : "");
+                c.fix = RiderFix(why);
+                break;
+            }
+            case FailKind.PassengerEjected:
+            {
+                TripMonitor.Rider who = null;
+                foreach (var r in m.riders) if (who == null || r.peakG > who.peakG) who = r;
+                c.icon = UiIcon.FaceDizzy;
+                c.title = (who != null ? who.spec.name : "乘客") + " 飛出去了";
+                c.fix = "加避震、減速，別撞到東西";
+                break;
+            }
+            case FailKind.CargoLost:
+            {
+                TripMonitor.Load which = null;
+                foreach (var l in m.loads) if (!l.secured && (which == null || l.peakG > which.peakG)) which = l;
+                c.icon = UiIcon.Cargo;
+                c.title = (which != null ? which.spec.name : "貨物") + " 飛出車外";
+                c.fix = "載物籃旁邊加固定網";
+                break;
+            }
+            case FailKind.CargoBroken:
+            case FailKind.CargoWet:
+            {
+                TripMonitor.Load which = null;
+                foreach (var l in m.loads) if (which == null || l.integrity < which.integrity) which = l;
+                bool wet = lv.FailReason == FailKind.CargoWet;
+                c.icon = wet ? UiIcon.Rain : UiIcon.Cargo;
+                c.title = (which != null ? which.spec.name : "貨物") + (wet ? " 淋濕了" : " 被震壞了");
+                c.fix = wet ? "載物籃上方加防雨棚或主體" : "加避震懸吊、坑洞路減速";
+                break;
+            }
+            case FailKind.Flipped:
+                c.icon = UiIcon.CarFlip;
+                c.title = "翻車了";
+                if (m.LastFlipContext == "wind")
+                {
+                    c.detail = "被陣風吹翻（受風 " + p.windArea.ToString("0.0") + " m²）";
+                    c.fix = "拿掉多餘的防雨棚、底部加配重塊";
+                }
+                else
+                {
+                    c.detail = "重心太高（穩定比 " + p.TipRatio.ToString("0.0") + "，低於 1.5 容易翻）";
+                    c.fix = "降低重心、加配重塊、加寬輪距";
+                }
+                break;
+            case FailKind.HitPedestrian:
+                c.icon = UiIcon.FaceSad;
+                c.title = "撞到小孩";
+                c.fix = "小孩路段減速到 20 km/h 以下";
+                break;
+            case FailKind.CarBroken:
+                c.icon = UiIcon.Car;
+                c.title = "車子撞壞了";
+                c.fix = "用主體包住引擎和輪胎";
+                break;
+            case FailKind.Fell:
+                c.icon = UiIcon.CarFlip;
+                c.title = "掉出地圖";
+                c.fix = "按 R 整趟重來";
+                break;
+            default:
+                c.icon = UiIcon.Car;
+                c.title = "任務失敗";
+                c.fix = "";
+                break;
+        }
+        return c;
+    }
+
+    static string RiderFix(string why)
+    {
+        switch (why)
+        {
+            case "顛簸": return "加避震懸吊、坑洞路減速";
+            case "急煞／急轉": return "提早減速、平順地煞車";
+            case "淋雨": return "座位上方加防雨棚或主體";
+        }
+        return "加避震、開慢一點";
+    }
+
+    static string CargoFix(string why, bool secured)
+    {
+        switch (why)
+        {
+            case "顛簸": return "加避震懸吊、坑洞路減速";
+            case "急煞／急轉": return secured ? "提早減速、平順地煞車" : "載物籃旁邊加固定網";
+            case "淋雨": return "載物籃上方加防雨棚或主體";
+        }
+        return "加避震、開慢一點";
+    }
+
+    // ───────── 完整數據 ─────────
+
     public static List<string> Build(LevelRunner lv)
     {
         var lines = new List<string>();
@@ -109,7 +301,7 @@ public static class Diagnosis
                 float bump = 0, brake = 0, rain = 0;
                 foreach (var r in m.riders) { bump += r.lossBump; brake += r.lossBrake; rain += r.lossRain; }
                 if (rain >= bump && rain >= brake) return "座位上方沒有遮蔽，淋雨很不舒服。在座位正上方加防雨棚或主體當車頂（注意受風面積會變大）。";
-                if (bump >= brake) return "顛簸傳到乘客太多。加裝避震懸吊（目前 " + Mathf.RoundToInt(p.suspension) + " 個，顛簸剩 " + Mathf.RoundToInt(p.GScale * 100f) + "%），或在施工路段減速。";
+                if (bump >= brake) return "顛簸傳到乘客太多。加裝避震懸吊（目前 " + Mathf.RoundToInt(p.suspension) + " 個，顛簸剩 " + Mathf.RoundToInt(p.GScale * 100f) + "%），或在坑洞路段減速。";
                 return "急煞、急轉太多。提早減速、平順地煞車；車子太重也會煞不住。";
             }
             case FailKind.PassengerEjected:
@@ -122,11 +314,11 @@ public static class Diagnosis
                 return "貨物怕水，載物籃正上方要有防雨棚或主體遮著。";
             case FailKind.Flipped:
                 if (m.LastFlipContext == "wind")
-                    return "在側風區被吹翻：受風面積 " + p.windArea.ToString("0.0") + " m²、受風中心高 " + p.windCenterHeight.ToString("0.0") +
+                    return "在陣風帶被吹翻：受風面積 " + p.windArea.ToString("0.0") + " m²、受風中心高 " + p.windCenterHeight.ToString("0.0") +
                            " m。拿掉多餘的防雨棚、把東西放低、在底部加配重塊，或加寬輪距。";
                 return "重心太高（" + p.comHeight.ToString("0.00") + " m，穩定比 " + p.TipRatio.ToString("0.0") + "，低於 1.5 很容易翻）。降低車身、加配重塊、加寬輪距，過彎前減速。";
             case FailKind.HitPedestrian:
-                return "學區要減速到 20 km/h 以下，小孩衝出來時才煞得住。";
+                return "小孩路段要減速到 20 km/h 以下，小孩衝出來時才煞得住。";
             case FailKind.CarBroken:
                 return "撞擊把關鍵零件撞掉了。避開障礙物，或用主體包住引擎和輪胎附近。";
             case FailKind.Fell:

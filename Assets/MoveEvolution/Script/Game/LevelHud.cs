@@ -3,7 +3,11 @@ using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>
-/// 實測關卡畫面：上方委託資訊、左下乘客/貨物狀態條與 G 力表、右下小地圖、事件提示、結算畫面。
+/// 實測關卡畫面（原則：圖示＋數字，文字收起來）：
+///   上方：剩幾公尺、用時／目標（一行）
+///   左下：每位乘客一個表情頭像（笑 → 普通 → 難過），貨物一個箱子圖示，顏色＝狀態；淋雨時頭上冒雨滴；底下一條 G 力表
+///   右下：小地圖
+///   結算：最多 3 張問題卡（圖示＋一句原因＋一句建議），完整數據按「詳細數據」才展開
 /// 失敗時：先收掉所有 HUD、上下黑邊＋失敗原因字幕，播 FailCinematic（慢動作運鏡），
 /// 播完只留一顆【查看診斷】按鈕，玩家自己點才打開結算（再點一次收起來）。
 /// </summary>
@@ -13,11 +17,14 @@ public class LevelHud : MonoBehaviour
     Canvas canvas;
     Text info, banner;
     float bannerTimer;
-    readonly List<Image> bars = new List<Image>();
-    readonly List<Text> barTexts = new List<Text>();
     Image gBar;
     Text gText;
     GameObject resultPanel;
+
+    // 乘客／貨物頭像
+    class Slot { public Image icon, badge; public Text value; public UiIcon shown; }
+    readonly List<Slot> riderSlots = new List<Slot>();
+    readonly List<Slot> loadSlots = new List<Slot>();
 
     // 小地圖
     Camera mapCam;
@@ -44,7 +51,7 @@ public class LevelHud : MonoBehaviour
         BuildInfo();
         BuildStatus();
         BuildMinimap();
-        Banner("委託：" + lv.commission.client + "　→　" + lv.commission.destinationName, new Color(0.3f, 0.8f, 1f));
+        Banner(lv.commission.client + "　→　" + lv.commission.destinationName, new Color(0.3f, 0.8f, 1f));
     }
 
     // ───────── 上方資訊 ─────────
@@ -52,13 +59,16 @@ public class LevelHud : MonoBehaviour
     void BuildInfo()
     {
         var bg = UiKit.Panel(canvas.transform, "InfoBg", new Color(0f, 0f, 0f, 0.55f));
-        UiKit.Anchor(bg.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -16f), new Vector2(980f, 64f));
+        UiKit.Anchor(bg.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -16f), new Vector2(520f, 60f));
+        IconKit.Add(bg.rectTransform, UiIcon.Clock, Color.white, new Vector2(0f, 0.5f), new Vector2(34f, 0f), 36f);
         info = UiKit.Label(bg.rectTransform, "Info", "", 28, FontStyle.Bold, Color.white);
-        UiKit.Stretch(info.rectTransform);
+        info.supportRichText = true;
+        info.rectTransform.anchorMin = Vector2.zero; info.rectTransform.anchorMax = Vector2.one;
+        info.rectTransform.offsetMin = new Vector2(56f, 0f); info.rectTransform.offsetMax = new Vector2(-10f, 0f);
         hudParts.Add(bg.gameObject);
 
         var bb = UiKit.Panel(canvas.transform, "BannerBg", new Color(0f, 0f, 0f, 0f));
-        UiKit.Anchor(bb.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -110f), new Vector2(1200f, 80f));
+        UiKit.Anchor(bb.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -100f), new Vector2(1200f, 80f));
         banner = UiKit.Label(bb.rectTransform, "Banner", "", 44, FontStyle.Bold, Color.white);
         UiKit.Stretch(banner.rectTransform);
         banner.gameObject.AddComponent<Outline>().effectColor = new Color(0f, 0f, 0f, 0.8f);
@@ -73,45 +83,47 @@ public class LevelHud : MonoBehaviour
         bannerTimer = 3.5f;
     }
 
-    // ───────── 左下狀態 ─────────
+    // ───────── 左下：乘客與貨物頭像 ─────────
 
     void BuildStatus()
     {
         var m = level.Monitor;
-        int rows = m.riders.Count + m.loads.Count + 1;
-        float h = 40f + rows * 46f + 20f;
-        var bg = UiKit.Panel(canvas.transform, "StatusBg", new Color(0.05f, 0.05f, 0.06f, 0.78f));
-        UiKit.Anchor(bg.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(24f, 24f), new Vector2(430f, h));
+        const float itemW = 120f;
+        int n = m.riders.Count + m.loads.Count;
+        float w = Mathf.Max(280f, 20f + n * itemW);
+        var bg = UiKit.Panel(canvas.transform, "StatusBg", new Color(0.05f, 0.05f, 0.06f, 0.72f));
+        UiKit.Anchor(bg.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(24f, 24f), new Vector2(w, 196f));
         hudParts.Add(bg.gameObject);
-        var title = UiKit.Label(bg.rectTransform, "Title", "乘客與貨物", 24, FontStyle.Bold, new Color(1f, 1f, 1f, 0.8f), TextAnchor.MiddleLeft);
-        UiKit.Anchor(title.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, -8f), new Vector2(400f, 32f));
+        var pr = bg.rectTransform;
 
-        float y = -48f;
-        foreach (var r in m.riders) { AddBar(bg.rectTransform, y, r.seat == null); y -= 46f; }
-        foreach (var l in m.loads) { AddBar(bg.rectTransform, y, l.box == null); y -= 46f; }
+        int k = 0;
+        foreach (var r in m.riders) riderSlots.Add(AddSlot(pr, 10f + (k++) * itemW, itemW, UiIcon.FaceHappy, r.spec.name, r.seat == null));
+        foreach (var l in m.loads) loadSlots.Add(AddSlot(pr, 10f + (k++) * itemW, itemW, UiIcon.Cargo, l.spec.name, l.box == null));
 
-        // G 力表
-        var gBg = UiKit.Panel(bg.rectTransform, "GBg", new Color(0.2f, 0.2f, 0.2f, 1f));
-        UiKit.Anchor(gBg.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, y - 26f), new Vector2(398f, 12f));
+        // G 力表：一條細條＋數字
+        gText = UiKit.Label(pr, "GText", "", 20, FontStyle.Bold, Color.white, TextAnchor.MiddleLeft);
+        UiKit.Anchor(gText.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(14f, 10f), new Vector2(90f, 26f));
+        var gBg = UiKit.Panel(pr, "GBg", new Color(0.2f, 0.2f, 0.2f, 1f));
+        UiKit.Anchor(gBg.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(100f, 17f), new Vector2(w - 116f, 12f));
         gBar = UiKit.Panel(gBg.rectTransform, "G", new Color(0.4f, 0.9f, 0.5f));
         gBar.rectTransform.anchorMin = Vector2.zero; gBar.rectTransform.anchorMax = new Vector2(0f, 1f);
         gBar.rectTransform.pivot = new Vector2(0f, 0.5f);
         gBar.rectTransform.offsetMin = Vector2.zero; gBar.rectTransform.offsetMax = Vector2.zero;
-        gText = UiKit.Label(bg.rectTransform, "GText", "", 20, FontStyle.Normal, Color.white, TextAnchor.MiddleLeft);
-        UiKit.Anchor(gText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, y), new Vector2(400f, 26f));
     }
 
-    void AddBar(RectTransform parent, float y, bool missing)
+    Slot AddSlot(RectTransform parent, float x, float w, UiIcon icon, string name, bool missing)
     {
-        var t = UiKit.Label(parent, "Name", "", 20, FontStyle.Normal, missing ? new Color(1f, 0.5f, 0.4f) : Color.white, TextAnchor.MiddleLeft);
-        UiKit.Anchor(t.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, y), new Vector2(400f, 24f));
-        var bbg = UiKit.Panel(parent, "BarBg", new Color(0.2f, 0.2f, 0.2f, 1f));
-        UiKit.Anchor(bbg.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, y - 26f), new Vector2(398f, 12f));
-        var bar = UiKit.Panel(bbg.rectTransform, "Bar", new Color(0.4f, 0.9f, 0.5f));
-        bar.rectTransform.anchorMin = Vector2.zero; bar.rectTransform.anchorMax = Vector2.one;
-        bar.rectTransform.pivot = new Vector2(0f, 0.5f);
-        bar.rectTransform.offsetMin = Vector2.zero; bar.rectTransform.offsetMax = Vector2.zero;
-        bars.Add(bar); barTexts.Add(t);
+        var s = new Slot { shown = icon };
+        float cx = x + w * 0.5f;
+        s.icon = IconKit.Add(parent, icon, IconKit.Level(100f), new Vector2(0f, 1f), new Vector2(cx, -52f), 68f);
+        s.badge = IconKit.Add(parent, UiIcon.Rain, IconKit.RainColor, new Vector2(0f, 1f), new Vector2(cx + 34f, -22f), 32f);
+        s.badge.gameObject.SetActive(false);
+        var nm = UiKit.Label(parent, "Name", name, 18, FontStyle.Normal, missing ? new Color(1f, 0.5f, 0.4f) : new Color(1f, 1f, 1f, 0.85f));
+        UiKit.Anchor(nm.rectTransform, new Vector2(0f, 1f), new Vector2(0.5f, 1f), new Vector2(cx, -92f), new Vector2(w - 6f, 24f));
+        nm.horizontalOverflow = HorizontalWrapMode.Overflow;
+        s.value = UiKit.Label(parent, "Value", "", 22, FontStyle.Bold, Color.white);
+        UiKit.Anchor(s.value.rectTransform, new Vector2(0f, 1f), new Vector2(0.5f, 1f), new Vector2(cx, -118f), new Vector2(w - 6f, 28f));
+        return s;
     }
 
     static void SetFill(Image bar, float frac, Color c)
@@ -120,11 +132,6 @@ public class LevelHud : MonoBehaviour
         r.anchorMax = new Vector2(Mathf.Clamp01(frac), 1f);
         r.offsetMax = Vector2.zero;
         bar.color = c;
-    }
-
-    static Color Level(float pct)
-    {
-        return pct > 60f ? new Color(0.4f, 0.9f, 0.5f) : pct > 30f ? new Color(1f, 0.8f, 0.3f) : new Color(1f, 0.35f, 0.3f);
     }
 
     // ───────── 小地圖 ─────────
@@ -182,31 +189,42 @@ public class LevelHud : MonoBehaviour
             var c = banner.color; c.a = Mathf.Clamp01(bannerTimer / 0.6f); banner.color = c;
         }
 
-        info.text = level.commission.client + "｜" + level.commission.destinationName + "　剩 " + level.DistanceToGoal.ToString("0") + " m" +
-                    "　" + Diagnosis.Clock(level.Elapsed) + " / 目標 " + Diagnosis.Clock(level.TargetTime) +
-                    (level.OffRoute > 15f ? "　<color=#ffb050>（偏離路線）</color>" : "");
-        info.supportRichText = true;
+        bool late = level.Elapsed > level.TargetTime;
+        info.text = "剩 " + level.DistanceToGoal.ToString("0") + " m　" +
+                    (late ? "<color=#ff8a70>" : "") + Diagnosis.Clock(level.Elapsed) + (late ? "</color>" : "") + " / " + Diagnosis.Clock(level.TargetTime) +
+                    (level.OffRoute > 15f ? "　<color=#ffb050>偏離路線</color>" : "");
 
-        int k = 0;
-        foreach (var r in m.riders)
+        for (int i = 0; i < m.riders.Count && i < riderSlots.Count; i++)
         {
-            string extra = r.seat == null ? "（沒有座位！）" : (!r.covered && m.InRain ? "（淋雨中）" : "");
-            barTexts[k].text = r.spec.name + "　舒適度 " + r.comfort.ToString("0") + "%　耐受 " + r.spec.comfortG.ToString("0.00") + " G" + extra;
-            SetFill(bars[k], r.comfort / 100f, Level(r.comfort));
-            k++;
+            var r = m.riders[i];
+            var s = riderSlots[i];
+            if (r.seat == null)
+            {
+                SetIcon(s, UiIcon.FaceDizzy, IconKit.Level(0f));
+                s.value.text = "沒座位";
+                s.value.color = new Color(1f, 0.5f, 0.4f);
+            }
+            else
+            {
+                SetIcon(s, IconKit.Face(r.comfort), IconKit.Level(r.comfort));
+                s.value.text = r.comfort.ToString("0") + "%";
+                s.value.color = Color.white;
+            }
+            s.badge.gameObject.SetActive(!r.covered && m.InRain);
         }
-        foreach (var l in m.loads)
+        for (int i = 0; i < m.loads.Count && i < loadSlots.Count; i++)
         {
-            string extra = l.box == null ? "（沒有載物籃！）" : (l.spec.fearsWater && !l.covered && m.InRain ? "（受潮中）" : "") + (l.secured ? "" : "　無固定網");
-            barTexts[k].text = l.spec.name + "　完整度 " + l.integrity.ToString("0") + "%" + extra;
-            SetFill(bars[k], l.integrity / 100f, Level(l.integrity));
-            k++;
+            var l = m.loads[i];
+            var s = loadSlots[i];
+            SetIcon(s, UiIcon.Cargo, l.box == null ? IconKit.Level(0f) : IconKit.Level(l.integrity));
+            s.value.text = l.box == null ? "沒籃子" : l.integrity.ToString("0") + "%";
+            s.value.color = l.box == null ? new Color(1f, 0.5f, 0.4f) : Color.white;
+            s.badge.gameObject.SetActive(l.spec.fearsWater && !l.covered && m.InRain);
         }
 
         float limit = 1f;
         foreach (var r in m.riders) limit = Mathf.Min(limit, r.spec.comfortG);
-        gText.text = "車內 G 力 " + m.PassengerG.ToString("0.00") + " G（水平 " + m.HorizontalG.ToString("0.00") + "、顛簸 " +
-                     (m.VerticalG * level.Profile.GScale).ToString("0.00") + "）";
+        gText.text = "G " + m.PassengerG.ToString("0.00");
         SetFill(gBar, m.PassengerG / 1f, m.PassengerG < limit ? new Color(0.4f, 0.9f, 0.5f) : m.PassengerG < limit * 2f ? new Color(1f, 0.8f, 0.3f) : new Color(1f, 0.35f, 0.3f));
 
         // 小地圖跟著車
@@ -220,12 +238,18 @@ public class LevelHud : MonoBehaviour
         }
     }
 
+    static void SetIcon(Slot s, UiIcon icon, Color c)
+    {
+        if (s.shown != icon) { s.icon.sprite = IconKit.Get(icon); s.shown = icon; }
+        s.icon.color = c;
+    }
+
     // ───────── 失敗運鏡 ─────────
 
     void BeginFailCinematic()
     {
         failCine = true;
-        // 收掉所有 HUD：關卡資訊、狀態條、小地圖、左上的城市面板、車子的時速表
+        // 收掉所有 HUD：關卡資訊、狀態、小地圖、左上的城市面板、車子的時速表
         foreach (var g in hudParts) if (g != null) g.SetActive(false);
         var city = transform.Find("CityTestDriveCanvas");
         if (city != null) { var c = city.GetComponent<Canvas>(); if (c != null) c.enabled = false; }
@@ -317,39 +341,85 @@ public class LevelHud : MonoBehaviour
         resultPanel = dim.gameObject;
 
         var p = UiKit.Panel(dim.rectTransform, "Result", new Color(0.95f, 0.94f, 0.90f, 0.98f));
-        UiKit.Anchor(p.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, failCine ? -40f : 0f), new Vector2(1100f, 860f));
+        UiKit.Anchor(p.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, failCine ? -40f : 0f), new Vector2(1100f, 760f));
         var pr = p.rectTransform;
         Color ink = new Color(0.15f, 0.15f, 0.15f);
 
-        string head = level.Success ? "任務成功　" + level.commission.client : "任務失敗　" + level.commission.client;
-        var t = UiKit.Label(pr, "Head", head, 48, FontStyle.Bold, level.Success ? new Color(0.1f, 0.5f, 0.25f) : new Color(0.75f, 0.2f, 0.15f));
-        UiKit.Anchor(t.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -24f), new Vector2(1000f, 64f));
+        string head = (level.Success ? "送達　" : "任務失敗　") + level.commission.client;
+        var t = UiKit.Label(pr, "Head", head, 46, FontStyle.Bold, level.Success ? new Color(0.1f, 0.5f, 0.25f) : new Color(0.75f, 0.2f, 0.15f));
+        UiKit.Anchor(t.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -22f), new Vector2(1000f, 60f));
 
         string stars = level.Success ? new string('★', level.Stars) + new string('☆', 3 - level.Stars) : "差評";
-        string sub = stars + "　符合度 " + Mathf.RoundToInt(level.Spec.matchPercent) + "%　+" + level.PointsGained + " 點" + (level.Bonus > 0 ? "（含 bonus " + level.Bonus + "）" : "") +
-                     "　　點數 " + PlayerProgress.Points + "　口碑 " + PlayerProgress.Reputation;
-        var s = UiKit.Label(pr, "Sub", sub, 30, FontStyle.Bold, new Color(0.85f, 0.55f, 0.05f));
-        UiKit.Anchor(s.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -92f), new Vector2(1000f, 44f));
+        string sub = stars + "　　符合度 " + Mathf.RoundToInt(level.Spec.matchPercent) + "%　　+" + level.PointsGained + " 點" +
+                     (level.Bonus > 0 ? "（bonus " + level.Bonus + "）" : "") + "　　點數 " + PlayerProgress.Points + "　口碑 " + PlayerProgress.Reputation;
+        var s = UiKit.Label(pr, "Sub", sub, 28, FontStyle.Bold, new Color(0.85f, 0.55f, 0.05f));
+        UiKit.Anchor(s.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -86f), new Vector2(1000f, 40f));
 
-        var title = UiKit.Label(pr, "DiagTitle", level.Success ? "行程報告" : "物理痛點診斷書", 28, FontStyle.Bold, ink, TextAnchor.MiddleLeft);
-        UiKit.Anchor(title.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(40f, -146f), new Vector2(600f, 40f));
-        var body = UiKit.Label(pr, "Diag", string.Join("\n", level.Report), 23, FontStyle.Normal, ink, TextAnchor.UpperLeft);
-        UiKit.Anchor(body.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(40f, -192f), new Vector2(1020f, 520f));
+        // 問題卡（最多 3 張）
+        var cardsRoot = UiKit.NewUI("Cards", pr);
+        UiKit.Stretch(cardsRoot);
+        var cards = Diagnosis.Cards(level);
+        const float cw = 320f, gap = 24f;
+        float total = cards.Count * cw + (cards.Count - 1) * gap;
+        for (int i = 0; i < cards.Count; i++)
+            BuildCard(cardsRoot, cards[i], -total * 0.5f + cw * 0.5f + i * (cw + gap), cw);
+
+        // 完整數據（預設收起來）
+        var raw = UiKit.Panel(pr, "Detail", new Color(0.95f, 0.94f, 0.90f, 1f));
+        raw.rectTransform.anchorMin = Vector2.zero; raw.rectTransform.anchorMax = Vector2.one;
+        raw.rectTransform.offsetMin = new Vector2(30f, 176f); raw.rectTransform.offsetMax = new Vector2(-30f, -140f);
+        var body = UiKit.Label(raw.rectTransform, "Text", string.Join("\n", level.Report), 21, FontStyle.Normal, ink, TextAnchor.UpperLeft);
+        UiKit.Stretch(body.rectTransform);
         body.lineSpacing = 1.05f;
+        raw.gameObject.SetActive(false);
+
+        var more = UiKit.Button(pr, "Btn_Detail", "詳細數據", 22, new Color(0.45f, 0.45f, 0.48f, 1f));
+        UiKit.Anchor((RectTransform)more.transform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 118f), new Vector2(220f, 44f));
+        var moreLabel = more.GetComponentInChildren<Text>();
+        more.onClick.AddListener(() =>
+        {
+            bool show = !raw.gameObject.activeSelf;
+            raw.gameObject.SetActive(show);
+            cardsRoot.gameObject.SetActive(!show);
+            moreLabel.text = show ? "收起數據" : "詳細數據";
+        });
 
         // 現在買得起的零件
         var afford = new List<string>();
         foreach (var d in PartCatalog.All)
-            if (!PlayerProgress.IsUnlocked(d) && d.unlockCost <= PlayerProgress.Points) afford.Add(d.displayName + "（" + d.unlockCost + " 點）");
+            if (!PlayerProgress.IsUnlocked(d) && d.unlockCost <= PlayerProgress.Points) afford.Add(d.displayName);
         if (afford.Count > 0)
         {
-            var u = UiKit.Label(pr, "Unlock", "可以解鎖新零件：" + string.Join("、", afford) + "　→ 回車庫在零件清單點一下解鎖", 22, FontStyle.Bold, new Color(0.1f, 0.45f, 0.7f), TextAnchor.MiddleLeft);
-            UiKit.Anchor(u.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(40f, 112f), new Vector2(1020f, 34f));
+            var u = UiKit.Label(pr, "Unlock", "可以解鎖：" + string.Join("、", afford), 21, FontStyle.Bold, new Color(0.1f, 0.45f, 0.7f));
+            UiKit.Anchor(u.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 170f), new Vector2(1000f, 30f));
         }
 
-        AddButton(pr, "回車庫調整", new Vector2(-350f, 40f), new Color(0.2f, 0.35f, 0.6f), () => TestDriveSession.BackToFactory(false));
-        AddButton(pr, "再跑一次", new Vector2(0f, 40f), new Color(0.35f, 0.35f, 0.38f), () => TestDriveSession.GoToCity(TestDriveSession.Blueprint, TestDriveSession.NpcDrive));
-        AddButton(pr, "下一位委託人", new Vector2(350f, 40f), new Color(0.13f, 0.45f, 0.26f), () => TestDriveSession.BackToFactory(true));
+        AddButton(pr, "回車庫調整", new Vector2(-350f, 36f), new Color(0.2f, 0.35f, 0.6f), () => TestDriveSession.BackToFactory(false));
+        AddButton(pr, "再跑一次", new Vector2(0f, 36f), new Color(0.35f, 0.35f, 0.38f), () => TestDriveSession.GoToCity(TestDriveSession.Blueprint, TestDriveSession.NpcDrive));
+        AddButton(pr, "下一位委託人", new Vector2(350f, 36f), new Color(0.13f, 0.45f, 0.26f), () => TestDriveSession.BackToFactory(true));
+    }
+
+    void BuildCard(RectTransform parent, Diagnosis.Card c, float x, float w)
+    {
+        var card = UiKit.Panel(parent, "Card", Color.white);
+        UiKit.Anchor(card.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(x, -146f), new Vector2(w, 340f));
+        var cr = card.rectTransform;
+        // 上方色條
+        var strip = UiKit.Panel(cr, "Strip", c.color);
+        strip.rectTransform.anchorMin = new Vector2(0f, 1f); strip.rectTransform.anchorMax = new Vector2(1f, 1f);
+        strip.rectTransform.pivot = new Vector2(0.5f, 1f);
+        strip.rectTransform.offsetMin = new Vector2(0f, -8f); strip.rectTransform.offsetMax = Vector2.zero;
+
+        IconKit.Add(cr, c.icon, c.color, new Vector2(0.5f, 1f), new Vector2(0f, -76f), 96f);
+        var title = UiKit.Label(cr, "Title", c.title, 26, FontStyle.Bold, new Color(0.15f, 0.15f, 0.15f));
+        UiKit.Anchor(title.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -134f), new Vector2(w - 24f, 40f));
+        var detail = UiKit.Label(cr, "Detail", c.detail, 19, FontStyle.Normal, new Color(0.38f, 0.38f, 0.38f), TextAnchor.UpperCenter);
+        UiKit.Anchor(detail.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -180f), new Vector2(w - 28f, 80f));
+        if (!string.IsNullOrEmpty(c.fix))
+        {
+            var fix = UiKit.Label(cr, "Fix", "→ " + c.fix, 21, FontStyle.Bold, new Color(0.10f, 0.42f, 0.70f), TextAnchor.UpperCenter);
+            UiKit.Anchor(fix.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 18f), new Vector2(w - 28f, 64f));
+        }
     }
 
     void AddButton(RectTransform parent, string label, Vector2 pos, Color c, UnityEngine.Events.UnityAction onClick)

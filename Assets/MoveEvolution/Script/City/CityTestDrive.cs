@@ -5,7 +5,7 @@ using UnityEngine.UI;
 /// <summary>
 /// 城市實測：把車廠帶過來的藍圖生成在車廠門口的路上，玩家親駕或交給 NPC（RoadDriver）開。
 ///   N   切換 玩家親駕 / NPC 自動
-///   R   車翻了或卡住時，放回最近的車道
+///   R   車翻了或卡住時，放回最近的車道（委託中：整趟重來）
 ///   Esc 回車廠（車子的配置會帶回去）
 /// 剛到城市時先播出車廠的過場（FactoryExitCutscene），Esc 跳過。
 /// 由 CityBootstrap 自動加上。
@@ -246,7 +246,7 @@ public class CityTestDrive : MonoBehaviour
         TestDriveSession.BackToFactory();
     }
 
-    // ───────── 介面 ─────────
+    // ───────── 介面（精簡：駕駛模式＋一行按鍵提示＋回車廠） ─────────
 
     void BuildUI()
     {
@@ -254,25 +254,24 @@ public class CityTestDrive : MonoBehaviour
         canvas = UiKit.NewCanvas("CityTestDriveCanvas", 60);
         canvas.transform.SetParent(transform, false);
 
-        var panel = UiKit.Panel(canvas.transform, "Panel", new Color(0.07f, 0.07f, 0.08f, 0.82f));
-        UiKit.Anchor(panel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -24f), new Vector2(430f, 330f));
+        var panel = UiKit.Panel(canvas.transform, "Panel", new Color(0.07f, 0.07f, 0.08f, 0.72f));
+        UiKit.Anchor(panel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -24f), new Vector2(360f, 128f));
         var pr = panel.rectTransform;
 
-        var title = UiKit.Label(pr, "Title", level != null ? "委託實測" : "城市實測", 40, FontStyle.Bold, Color.white);
-        UiKit.Anchor(title.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -16f), new Vector2(400f, 56f));
-
-        modeBtn = UiKit.Button(pr, "ModeBtn", "", 28, new Color(0.16f, 0.17f, 0.19f, 0.95f));
-        UiKit.Anchor((RectTransform)modeBtn.transform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -82f), new Vector2(390f, 64f));
+        modeBtn = UiKit.Button(pr, "ModeBtn", "", 26, new Color(0.16f, 0.17f, 0.19f, 0.95f));
+        UiKit.Anchor((RectTransform)modeBtn.transform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -10f), new Vector2(340f, 54f));
         modeText = modeBtn.GetComponentInChildren<Text>();
         modeBtn.onClick.AddListener(ToggleMode);
 
+        const string K = "<color=#ffd27a>";
         var help = UiKit.Label(pr, "Help",
-            (level != null ? "N 切換駕駛　R 整趟重來　Esc 回車廠" : "N 切換駕駛　R 放回車道　Esc 回車廠") + "\nWASD 駕駛　Shift 煞車　Space 手煞車\n中鍵拖曳轉視角　滾輪縮放",
-            21, FontStyle.Normal, new Color(1f, 1f, 1f, 0.8f), TextAnchor.UpperLeft);
-        UiKit.Anchor(help.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -160f), new Vector2(390f, 90f));
+            K + "N</color> 切換　" + K + "R</color> " + (level != null ? "重來" : "放回車道"),
+            20, FontStyle.Normal, new Color(1f, 1f, 1f, 0.85f), TextAnchor.MiddleLeft);
+        help.supportRichText = true;
+        UiKit.Anchor(help.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(14f, 12f), new Vector2(200f, 44f));
 
-        var back = UiKit.Button(pr, "BackBtn", "回車廠", 28, new Color(0.80f, 0.20f, 0.18f, 1f));
-        UiKit.Anchor((RectTransform)back.transform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 16f), new Vector2(390f, 58f));
+        var back = UiKit.Button(pr, "BackBtn", "Esc 回車廠", 20, new Color(0.80f, 0.20f, 0.18f, 1f));
+        UiKit.Anchor((RectTransform)back.transform, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-10f, 12f), new Vector2(140f, 44f));
         back.onClick.AddListener(Back);
 
         statusText = UiKit.Label(canvas.transform, "Status", "", 28, FontStyle.Bold, new Color(1f, 0.75f, 0.4f));

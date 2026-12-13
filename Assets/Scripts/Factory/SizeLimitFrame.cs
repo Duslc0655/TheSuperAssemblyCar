@@ -220,6 +220,10 @@ public class SizeLimitFrame : MonoBehaviour
 
     static void ApplyTint(GameObject block, bool red)
     {
+        // 零件記得自己原本的顏色（美術模型有自己的貼圖色），還原時用它
+        var pv = block.GetComponent<PartVisual>();
+        if (pv != null) { pv.SetTint(red ? (Color?)OutTint : null, 0.7f); return; }
+
         var info = block.GetComponent<BlockInfo>();
         Color baseC = info != null && info.def != null ? info.def.color : Color.white;
         Color c = red ? Color.Lerp(baseC, OutTint, 0.7f) : baseC;

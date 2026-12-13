@@ -1,23 +1,94 @@
+using System.Collections.Generic;
 using UnityEngine;
 
+/// <summary>
+/// 生成零件：根物件負責碰撞（永遠是一整格的方塊），外觀是子物件。
+/// 外觀「有模型就用模型，沒有就用方塊」：
+///   去找 Resources/PartModels/零件英文名（例如 Wheel、Engine）的 prefab，找到就用美術的模型，找不到就用內建方塊/圓柱。
+///   物理、碰撞、重量完全不受外觀影響，所以美術做好一個就能換一個。
+///   模型規格寫在 Assets/MoveEvolution/Resources/PartModels/README_模型規格.md。
+/// </summary>
 public static class PartFactory
 {
+    /// <summary>關掉就全部用方塊（比對手感、截圖對照用）。</summary>
+    public static bool UseModels = true;
+
+    public const string ModelFolder = "PartModels";
+    static readonly Dictionary<PartType, GameObject> cache = new Dictionary<PartType, GameObject>();
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    static void ResetCache() { cache.Clear(); }
+
+    /// <summary>這種零件有沒有美術模型（沒有回傳 null）。</summary>
+    public static GameObject FindModel(PartType t)
+    {
+        GameObject m;
+        if (!cache.TryGetValue(t, out m))
+        {
+            m = Resources.Load<GameObject>(ModelFolder + "/" + t);
+            cache[t] = m;
+        }
+        return m;
+    }
+
     public static GameObject Create(PartDef def, float cellSize)
     {
-        // 根物件負責碰撞（整格大小），外觀是子物件
         GameObject root = new GameObject(def.displayName);
         BoxCollider box = root.AddComponent<BoxCollider>();
         box.size = Vector3.one * cellSize;
         root.AddComponent<BlockInfo>().def = def;
 
+        GameObject model = UseModels ? FindModel(def.type) : null;
+        if (model != null) CreateModelVisual(root.transform, def, model, cellSize);
+        else CreatePrimitiveVisual(root.transform, def, cellSize);
+
+        root.AddComponent<PartVisual>().Capture(model != null);
+        return root;
+    }
+
+    // 原本的方塊/圓柱外觀
+    static void CreatePrimitiveVisual(Transform root, PartDef def, float cellSize)
+    {
         GameObject visual = GameObject.CreatePrimitive(def.shape);
         Object.Destroy(visual.GetComponent<Collider>());
-        visual.transform.SetParent(root.transform, false);
+        visual.transform.SetParent(root, false);
         Vector3 sc = def.scale * cellSize;
         if (def.IsWheel) { sc.x *= def.WheelRadiusMul; sc.z *= def.WheelRadiusMul; }
         visual.transform.localScale = sc;
         visual.transform.localEulerAngles = def.euler;
         visual.GetComponent<Renderer>().material.color = def.color;
-        return root;
+    }
+
+    // 美術模型：模型做在 1×1×1 的格子裡（中心在原點、車頭朝 +Z、上方 +Y），這裡乘上格子大小
+    static void CreateModelVisual(Transform root, PartDef def, GameObject model, float cellSize)
+    {
+        var holder = new GameObject("Visual").transform;
+        holder.SetParent(root, false);
+        var inst = Object.Instantiate(model, holder);
+        inst.name = model.name;
+        inst.transform.localPosition = Vector3.zero;
+        Vector3 baseScale = model.transform.localScale;
+
+        if (def.IsWheel)
+        {
+            // 輪胎：外層跟原本的圓柱一模一樣（轉 90 度、直徑 × 輪胎倍率），
+            // 這樣試駕時 VehicleDriver 放大輪胎（只放大第一個子物件的 x、z）照樣正確。
+            // 裡面的模型反轉回來，並抵消外層不等比的縮放 → 模型看起來就是「車軸沿 X、直徑 1 格 × 倍率」。
+            float mul = def.WheelRadiusMul;
+            holder.localEulerAngles = def.euler;   // (0, 0, 90)
+            holder.localScale = new Vector3(cellSize * mul, def.scale.y * cellSize, cellSize * mul);
+            inst.transform.localRotation = Quaternion.Inverse(Quaternion.Euler(def.euler));
+            inst.transform.localScale = Vector3.Scale(baseScale, new Vector3(1f / Mathf.Max(def.scale.y, 0.01f), 1f, 1f));
+        }
+        else
+        {
+            holder.localScale = Vector3.one * cellSize;
+            inst.transform.localRotation = model.transform.localRotation;
+            inst.transform.localScale = baseScale;
+        }
+
+        // 模型上的碰撞體、剛體一律拿掉：碰撞永遠用根物件的一整格方塊
+        foreach (var c in inst.GetComponentsInChildren<Collider>(true)) Object.DestroyImmediate(c);
+        foreach (var rb in inst.GetComponentsInChildren<Rigidbody>(true)) Object.DestroyImmediate(rb);
     }
 }

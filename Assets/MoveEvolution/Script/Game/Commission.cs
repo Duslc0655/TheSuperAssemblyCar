@@ -2,16 +2,19 @@ using System.Collections.Generic;
 using UnityEngine;
 
 // 委託資料：委託人是誰、身體條件、載什麼、要去哪、路上會遇到什麼。
-// 先手做三位當測試；之後的隨機 NPC 產生器只要產生同樣格式的 Commission 就能直接用。
+// 世界觀：怪天鎮——山頂的天氣調節塔三年前被雷劈壞，每一區的天氣各自亂來：
+//   港口區（西北）狂風、商業區（西）每天午後雷陣雨、住宅區（東）淹水後坑坑洞洞、山區（東南）又風又雨。
+//   鎮民出門前都要來車廠，照「怪天氣預報」把車改到撐得過去。
+// 先手做幾位當測試；之後的隨機 NPC 產生器只要產生同樣格式的 Commission 就能直接用。
 
 public enum HazardKind
 {
-    Bumps,           // 施工／坑洞顛簸路：考避震
-    KidCrossing,     // 小孩從路口衝出來：考急煞（固定網、乘客耐受）
-    Rain,            // 陣雨區：考遮雨
-    SideWind,        // 強側風：考受風面積、重心
-    FallingBarrels,  // 前方卡車掉瓦斯桶滾過來：考閃避、急煞
-    SuddenStop       // 前車急煞（上班堵車）：考跟車距離、急煞
+    Bumps,           // 淹水後的坑洞路：考避震
+    KidCrossing,     // 躲雨衝出來的小孩：考急煞（固定網、乘客耐受）
+    Rain,            // 午後雷陣雨：考遮雨
+    SideWind,        // 陣風帶：考受風面積、重心
+    FallingBarrels,  // 被風吹跑的瓦斯桶：考閃避、急煞
+    SuddenStop       // 看到烏雲就急煞的車潮：考跟車距離、急煞
 }
 
 [System.Serializable]
@@ -80,7 +83,7 @@ public class Commission
         }
     }
 
-    /// <summary>委託看板的詳細說明：規格＋身體條件＋載物＋環境預報。</summary>
+    /// <summary>委託看板的詳細說明：規格＋身體條件＋載物＋怪天氣預報。</summary>
     public string Briefing()
     {
         var sb = new System.Text.StringBuilder();
@@ -104,15 +107,10 @@ public class Commission
             sb.Append((i > 0 ? "、" : "") + g.name + (tags.Count > 0 ? "（" + string.Join("、", tags) + "）" : ""));
         }
         sb.AppendLine();
-        sb.Append("<b>環境預報</b>　");
-        var cats = new List<string>();
-        foreach (var cat in new[] { "天氣", "地形", "突發" })
-        {
-            var names = new List<string>();
-            foreach (var h in hazards) if (HazardCategory(h.kind) == cat) names.Add(HazardName(h.kind));
-            if (names.Count > 0) cats.Add(cat + "：" + string.Join("、", names));
-        }
-        sb.AppendLine(string.Join("；", cats));
+        sb.Append("<b>怪天氣預報</b>　");
+        var names = new List<string>();
+        foreach (var h in hazards) names.Add(HazardName(h.kind));
+        sb.AppendLine(string.Join(" → ", names));
         sb.AppendLine("<b>目的地</b>　" + destinationName);
         sb.Append("<b>需要</b>　座椅 " + passengers.Count + " 個、載物籃 " + cargo.Count + " 個");
         return sb.ToString();
@@ -122,24 +120,27 @@ public class Commission
     {
         switch (k)
         {
-            case HazardKind.Bumps: return "施工顛簸路面";
-            case HazardKind.KidCrossing: return "學區：小孩可能從路口衝出";
+            case HazardKind.Bumps: return "淹水後的坑洞路";
+            case HazardKind.KidCrossing: return "躲雨衝出來的小孩";
             case HazardKind.Rain: return "午後雷陣雨";
-            case HazardKind.SideWind: return "強側風";
-            case HazardKind.FallingBarrels: return "前方卡車載瓦斯桶";
-            case HazardKind.SuddenStop: return "上班車潮，前車走走停停";
+            case HazardKind.SideWind: return "陣風帶";
+            case HazardKind.FallingBarrels: return "被風吹跑的瓦斯桶";
+            case HazardKind.SuddenStop: return "看到烏雲就急煞的車潮";
         }
         return k.ToString();
     }
 
+    /// <summary>這個災害是怪天鎮哪一種天氣搞出來的（之後做天氣圖示用）。</summary>
     public static string HazardCategory(HazardKind k)
     {
         switch (k)
         {
-            case HazardKind.Bumps: return "地形";
             case HazardKind.Rain:
-            case HazardKind.SideWind: return "天氣";
-            default: return "突發";
+            case HazardKind.KidCrossing:
+            case HazardKind.SuddenStop: return "雨";
+            case HazardKind.SideWind:
+            case HazardKind.FallingBarrels: return "風";
+            default: return "淹水";
         }
     }
 }
@@ -164,17 +165,17 @@ public static class CommissionBook
     }
 
     // 合併後的委託人：組裝規格（車型、主體上限、必須／希望性能）沿用隊友的訂單，
-    // 實測內容（乘客、貨物、路況、目的地）沿用委託實測。數值都是初稿。
+    // 實測內容（乘客、貨物、路況、目的地）沿用委託實測。數值都是初稿；台詞照怪天鎮世界觀。
     static List<Commission> Build()
     {
         var list = new List<Commission>();
 
         list.Add(new Commission
         {
-            id = 1, client = "林阿嬤", identity = "退休、每天買菜", purpose = "買菜順便接孫子放學",
-            quote = "阿弟啊，等一下可能會下雨，幫我弄一台好坐、又不會把雞蛋震破的車！",
-            bodyNote = "高齡，腰椎不好，顛簸很不舒服；孫子比較耐震，但急煞會嚇到。",
-            destinationName = "東邊住宅區（阿嬤家）", destination = new Vector3(59f, 5f, 13f),
+            id = 1, client = "林阿嬤", identity = "住宅區的老鎮民，每天買菜", purpose = "買菜順便接孫子放學",
+            quote = "今天預報說兩點半下雨，三點路面會淹。阿弟啊，車子要好坐，雞蛋不能破，孫子不能濕。",
+            bodyNote = "高齡，腰椎不好，坑洞路很不舒服；孫子比較耐震，但急煞會嚇到。",
+            destinationName = "住宅區（東）阿嬤家", destination = new Vector3(59f, 5f, 13f),
             requiredReputation = 0,
             vehicleClass = VehicleClass.Car, maxBody = 19,
             musts = new[] { new StatReq(StatId.Capacity, 3) },
@@ -200,10 +201,10 @@ public static class CommissionBook
 
         list.Add(new Commission
         {
-            id = 2, client = "外送員阿傑", identity = "外送員", purpose = "在商業區的小巷裡穿梭送熱湯",
-            quote = "湯灑出來客人會給負評啦！巷子裡常有小孩衝出來，車子要夠靈活。",
+            id = 2, client = "外送員阿傑", identity = "商業區外送員", purpose = "趕在雷陣雨前把熱湯送到",
+            quote = "商業區每天下午準時打雷，我都拿它對時。湯要是灑了或淋濕，客人一定給一星。",
             bodyNote = "年輕騎士很耐震；但整碗熱湯很怕晃、怕雨。",
-            destinationName = "西邊商業區（客人家）", destination = new Vector3(-229f, 5f, -129f),
+            destinationName = "商業區（西）客人家", destination = new Vector3(-229f, 5f, -129f),
             requiredReputation = 0,
             vehicleClass = VehicleClass.Motorcycle, maxBody = 12,
             musts = new[] { new StatReq(StatId.Speed, 3), new StatReq(StatId.Capacity, 2) },
@@ -227,10 +228,10 @@ public static class CommissionBook
 
         list.Add(new Commission
         {
-            id = 3, client = "陳先生", identity = "上班族爸爸", purpose = "接兩個小孩放學，順便把 DIY 衣櫃搬回家",
-            quote = "衣櫃很高，路上車又多，拜託不要讓它倒下來壓到小孩。",
-            bodyNote = "大人還好；小孩容易暈車。衣櫃又高又重，會拉高整台車的重心。",
-            destinationName = "東南山坡住宅區", destination = new Vector3(157f, 10f, -92f),
+            id = 3, client = "陳先生", identity = "上班族爸爸", purpose = "接兒子放學，順便把 DIY 衣櫃搬回山坡上的家",
+            quote = "山坡那邊今天陣風很強，上次鄰居的冰箱被吹到隔壁鎮。衣櫃很高，拜託別讓它變成帆。",
+            bodyNote = "大人還好；小孩容易暈車。衣櫃又高又重，會拉高整台車的重心，也很吃風。",
+            destinationName = "山坡住宅區（東南）", destination = new Vector3(157f, 10f, -92f),
             requiredReputation = 1,
             vehicleClass = VehicleClass.Car, maxBody = 22,
             musts = new[] { new StatReq(StatId.Capacity, 3), new StatReq(StatId.Stability, 2) },
@@ -257,9 +258,9 @@ public static class CommissionBook
         list.Add(new Commission
         {
             id = 4, client = "阿哲", identity = "大學生", purpose = "週末載朋友和腳踏車上山",
-            quote = "車子要載得下腳踏車！聽說山上會下雨又會起大風。",
+            quote = "氣象塔說山上『有點風、有點雨』，上次這樣講的時候，有人連人帶車被吹下來。",
             bodyNote = "年輕人很耐震。腳踏車很高很佔風，背包裡有筆電怕水。",
-            destinationName = "東南山區（登山口）", destination = new Vector3(182f, 9f, -175f),
+            destinationName = "山區（東南）登山口", destination = new Vector3(182f, 9f, -175f),
             requiredReputation = 2,
             vehicleClass = VehicleClass.Car, maxBody = 24,
             musts = new[] { new StatReq(StatId.Capacity, 4) },
@@ -288,9 +289,9 @@ public static class CommissionBook
         list.Add(new Commission
         {
             id = 5, client = "港口阿明", identity = "港口貨運", purpose = "把貨從工業區載到港口倉庫",
-            quote = "貨很重，港邊風又大，路也不平，越能裝越好！",
+            quote = "港口的風從來沒停過，瓦斯桶在路上滾跟滾地球一樣正常。貨很重，越能裝越好！",
             bodyNote = "阿明很耐震；兩箱貨很重，沒固定的話急煞會滑出去。",
-            destinationName = "港口倉庫", destination = new Vector3(-218f, 4f, 132f),
+            destinationName = "港口區（西北）倉庫", destination = new Vector3(-218f, 4f, 132f),
             requiredReputation = 3,
             vehicleClass = VehicleClass.Car, maxBody = 28,
             musts = new[] { new StatReq(StatId.Capacity, 5), new StatReq(StatId.Stability, 2) },

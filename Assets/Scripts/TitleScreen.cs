@@ -2,11 +2,12 @@ using System.Collections;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
+using UnityEngine.InputSystem;
 #if ENABLE_INPUT_SYSTEM
 using UnityEngine.InputSystem.UI;
 #endif
 
-// 開始畫面：灰色布幕 + 標題 + 「遊戲開始」按鈕。UI 在執行時自動生成，不需要手動拉 Canvas。
+// 開始畫面：灰色布幕 + 標題 + 「按任意鍵進入遊戲」（鍵盤、滑鼠、手把任何一個鍵）。UI 在執行時自動生成，不需要手動拉 Canvas。
 // 按下開始後布幕淡出，並呼叫 CameraIntro 播放鏡頭（全景 → 車廠正面）。
 [DisallowMultipleComponent]
 public class TitleScreen : MonoBehaviour
@@ -14,7 +15,7 @@ public class TitleScreen : MonoBehaviour
     [Header("文字")]
     public string title = "移動演化";
     public string subtitle = "Super Assembly Car";
-    public string startLabel = "遊戲開始";
+    public string startLabel = "按任意鍵進入遊戲";
 
     [Header("外觀")]
     public Color clothColor = new Color(0.45f, 0.45f, 0.45f, 1f);
@@ -26,11 +27,14 @@ public class TitleScreen : MonoBehaviour
 
     CanvasGroup group;
     Font font;
+    Text pressText;      // 「按任意鍵進入遊戲」（會閃）
+    bool started;
 
     void Awake()
     {
         // 從車廠按「出發實測」過來：不顯示開始畫面和開場運鏡
         if (TestDriveSession.GoingToCity) { enabled = false; return; }
+        startLabel = "按任意鍵進入遊戲";   // 場景裡存的舊字（遊戲開始）一律換掉
         if (cameraIntro == null) cameraIntro = FindFirstObjectByType<CameraIntro>();
         // 運鏡結束後在車廠門口顯示「進入車廠」
         if (GetComponent<FactoryEntrance>() == null)
@@ -88,21 +92,10 @@ public class TitleScreen : MonoBehaviour
         Place(NewText("Subtitle", canvasGO.transform, subtitle, 40, FontStyle.Normal, new Color(1f, 1f, 1f, 0.75f)),
               new Vector2(0, 30), new Vector2(1200, 70));
 
-        // 遊戲開始按鈕
-        var btnRect = NewUI("StartButton", canvasGO.transform);
-        Place(btnRect, new Vector2(0, -190), new Vector2(440, 115));
-        var img = btnRect.gameObject.AddComponent<Image>();
-        img.color = Color.white;
-        var btn = btnRect.gameObject.AddComponent<Button>();
-        var cb = btn.colors;
-        cb.normalColor = buttonColor;
-        cb.highlightedColor = Color.Lerp(buttonColor, Color.white, 0.18f);
-        cb.selectedColor = cb.highlightedColor;
-        cb.pressedColor = Color.Lerp(buttonColor, Color.black, 0.35f);
-        cb.fadeDuration = 0.08f;
-        btn.colors = cb;
-        Stretch(NewText("Label", btnRect, startLabel, 54, FontStyle.Bold, Color.white));
-        btn.onClick.AddListener(OnStartPressed);
+        // 按任意鍵進入遊戲
+        var pt = NewText("PressAnyKey", canvasGO.transform, startLabel, 54, FontStyle.Bold, Color.white);
+        Place(pt, new Vector2(0, -190), new Vector2(1200, 115));
+        pressText = pt.GetComponent<Text>();
     }
 
     // 漫畫封面版：米白紙＋墨線分格框、黃色爆炸星星、歪歪的大標題、紅色標籤、天氣圖示
@@ -155,20 +148,53 @@ public class TitleScreen : MonoBehaviour
         for (int i = 0; i < 3; i++)
             IconKit.Add(root, icons[i], cols[i], new Vector2(0.5f, 0.5f), new Vector2(-110 + i * 110, -140), 80f);
 
-        // 遊戲開始
-        var btn = UiKit.Button(root, "StartButton", startLabel, 56, new Color(0.16f, 0.58f, 0.30f, 1f));
-        UiKit.Anchor((RectTransform)btn.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -290), new Vector2(460, 120));
-        btn.onClick.AddListener(OnStartPressed);
+        // 按任意鍵進入遊戲（墨線白字，會一閃一閃）
+        pressText = UiKit.Label(root, "PressAnyKey", startLabel, 56, FontStyle.Normal, Color.white);
+        UiKit.Anchor(pressText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -290), new Vector2(1200, 120));
+        foreach (var o in pressText.GetComponents<Outline>()) Destroy(o);
+        var pol = pressText.gameObject.AddComponent<Outline>(); pol.effectColor = UiKit.Ink; pol.effectDistance = new Vector2(4f, -4f);
+    }
+
+    void Update()
+    {
+        if (started || group == null) return;
+        if (pressText != null)
+        {
+            var c = pressText.color;
+            c.a = 0.45f + 0.55f * Mathf.Abs(Mathf.Sin(Time.unscaledTime * 2.5f));
+            pressText.color = c;
+        }
+        if (AnyPressed()) OnStartPressed();
+    }
+
+    /// <summary>鍵盤任何鍵、滑鼠任何鍵、手把任何鍵。</summary>
+    static bool AnyPressed()
+    {
+        var kb = Keyboard.current;
+        if (kb != null && kb.anyKey.wasPressedThisFrame) return true;
+        var m = Mouse.current;
+        if (m != null && (m.leftButton.wasPressedThisFrame || m.rightButton.wasPressedThisFrame || m.middleButton.wasPressedThisFrame)) return true;
+        var gp = Gamepad.current;
+        if (gp != null)
+            foreach (var ctl in gp.allControls)
+            {
+                var b = ctl as UnityEngine.InputSystem.Controls.ButtonControl;
+                if (b != null && !b.synthetic && b.wasPressedThisFrame) return true;
+            }
+        return false;
     }
 
     void OnStartPressed()
     {
+        if (started) return;
+        started = true;
         group.interactable = false;
         StartCoroutine(FadeOutAndPlay());
     }
 
     IEnumerator FadeOutAndPlay()
     {
+        yield return null;   // 等一格：同一個按鍵不要又被開場運鏡當成「跳過」
         if (cameraIntro != null) cameraIntro.Play();
         float t = 0f;
         while (t < fadeSeconds)

@@ -244,7 +244,7 @@ public static class UiKit
         var cb = b.colors;
         cb.normalColor = baseColor;
         cb.highlightedColor = Color.Lerp(baseColor, Color.white, 0.18f);
-        cb.selectedColor = baseColor;
+        cb.selectedColor = new Color(0.36f, 0.80f, 0.42f, 1f);   // 手把選到：亮綠底（滑鼠不會留選取）
         cb.pressedColor = Color.Lerp(baseColor, Color.black, 0.35f);
         cb.disabledColor = new Color(baseColor.r, baseColor.g, baseColor.b, 0.4f);
         cb.fadeDuration = 0.08f;

@@ -54,7 +54,8 @@ public class CameraIntro : MonoBehaviour
         if (!IsPlaying || !allowSkip) return;
 #if ENABLE_INPUT_SYSTEM
         bool pressed = (Keyboard.current != null && Keyboard.current.anyKey.wasPressedThisFrame)
-                    || (Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame);
+                    || (Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame)
+                    || GameInput.AnyPadButtonPressed;
 #else
         bool pressed = Input.anyKeyDown;
 #endif

@@ -10,6 +10,10 @@ public class OrbitCamera : MonoBehaviour
     public float maxDistance = 30f;
     public float rotateSpeed = 0.2f;
     public float zoomSpeed = 1f;
+    [Tooltip("手把右搖桿轉視角：每秒幾度")]
+    public float padLookSpeed = 140f;
+    [Tooltip("手把十字鍵拉近拉遠：每秒多遠")]
+    public float padZoomSpeed = 10f;
     [Tooltip("開啟後鏡頭會慢慢轉到車子後方（城市實測用）")]
     public bool chase = false;
     public float chaseSpeed = 2.5f;
@@ -59,11 +63,19 @@ public class OrbitCamera : MonoBehaviour
 
         bool altLeft = kb != null && kb.leftAltKey.isPressed && mouse.leftButton.isPressed;
         bool dragging = mouse.middleButton.isPressed || altLeft;
+        // 手把右搖桿（手把游標停在選單上時，右搖桿是捲動清單，不轉鏡頭）
+        Vector2 look = GameInput.Look;
         if (dragging)
         {
             Vector2 d = mouse.delta.ReadValue();
             yaw += d.x * rotateSpeed;
             pitch = Mathf.Clamp(pitch - d.y * rotateSpeed, 5f, 85f);
+        }
+        else if (look != Vector2.zero)
+        {
+            float dt = Time.unscaledDeltaTime;
+            yaw += look.x * padLookSpeed * dt;
+            pitch = Mathf.Clamp(pitch - look.y * padLookSpeed * 0.6f * dt, 5f, 85f);
         }
         else if (chase && followTarget != null)
         {
@@ -73,8 +85,19 @@ public class OrbitCamera : MonoBehaviour
         }
 
         float scroll = mouse.scroll.ReadValue().y;
+        // 滑鼠在介面上（例如零件面板）時，滾輪是捲清單，不拉鏡頭
+        if (UnityEngine.EventSystems.EventSystem.current != null && UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject()) scroll = 0f;
         if (Mathf.Abs(scroll) > 0.01f)
             distance = Mathf.Clamp(distance - Mathf.Sign(scroll) * zoomSpeed, minDistance, maxDistance);
+        // 手把：開車時十字鍵↑↓拉近拉遠、R3 切換 近／中／遠
+        float pz = PlayerVehicleInput.ActiveCount > 0 ? GameInput.ZoomHeld : 0f;
+        if (pz != 0f)
+            distance = Mathf.Clamp(distance - pz * padZoomSpeed * Time.unscaledDeltaTime, minDistance, maxDistance);
+        if (PlayerVehicleInput.ActiveCount > 0 && GameInput.ZoomCyclePressed)   // 車廠拼裝時 R3 是切換駕駛模式
+        {
+            float near = Mathf.Lerp(minDistance, maxDistance, 0.15f), mid = Mathf.Lerp(minDistance, maxDistance, 0.33f), far = Mathf.Lerp(minDistance, maxDistance, 0.6f);
+            distance = distance < (near + mid) * 0.5f ? mid : distance < (mid + far) * 0.5f ? far : near;
+        }
 
         UpdateSpeedEffect();
 

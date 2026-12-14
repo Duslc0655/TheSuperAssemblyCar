@@ -212,13 +212,16 @@ public static class OrderBook
 
     static CustomerOrder current;
 
-    // 還沒接單時預設第一張，組裝時一定有紅框可以參考
+    /// <summary>自由組裝：沒有訂單（Current 回傳 null → 沒有尺寸紅框、主體上限、需求檢查）。</summary>
+    public static bool Free;
+
+    // 還沒接單時預設第一張，組裝時一定有紅框可以參考（自由組裝除外）
     public static CustomerOrder Current
     {
-        get { if (current == null) current = Orders[0]; return current; }
+        get { if (Free) return null; if (current == null) current = Orders[0]; return current; }
         set { current = value; }
     }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-    static void Reset() { current = null; }
+    static void Reset() { current = null; Free = false; }
 }

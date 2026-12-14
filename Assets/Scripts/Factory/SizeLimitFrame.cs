@@ -115,9 +115,7 @@ public class SizeLimitFrame : MonoBehaviour
         }
         wasActive = true;
 
-        var kb = Keyboard.current;
-        if (kb != null && kb.hKey.wasPressedThisFrame && GUIUtility.keyboardControl == 0)
-            AlwaysShow = !AlwaysShow;
+        AlwaysShow = true;   // 紅框常駐顯示，不能關
 
         var lim = VehicleClasses.Limit(order.vehicleClass);
         float cs = builder.cellSize;
@@ -179,7 +177,7 @@ public class SizeLimitFrame : MonoBehaviour
         int l = count > 0 ? maxZ - minZ + 1 : 0;
         string s = "訂單｜" + order.customer + "　" + VehicleClasses.Describe(order.vehicleClass)
                  + "　（目前 寬 " + w + "、高 " + h + "、長 " + l + "）\n"
-                 + "紅框｜H 切換：" + (AlwaysShow ? "常駐顯示" : "只在超出時顯示");
+                 + "紅框｜常駐顯示";
         if (outside > 0) s += "　<color=#ff7a6e>有 " + outside + " 個方塊超出紅框，不能出發實測</color>";
         else if (ghostOut) s += "　<color=#ff7a6e>紅框外不能放零件</color>";
         Status = s;

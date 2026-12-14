@@ -31,6 +31,7 @@ public class FactoryMenu : MonoBehaviour
     const string AssemblyGuide =
         "組裝｜左鍵放零件（紅框外不能放）　右鍵刪除　1–0 換零件　中鍵拖曳旋轉視角\n" +
         "試駕｜T 開始／結束　WASD 駕駛　Shift 煞車　Space 手煞車\n" +
+        "手把｜LB/RB 換類別　十字選　A 打開／放　B 返回　X 刪　Y 轉向　View 試駕　Start 出發\n" +
         "實測｜右邊選駕駛模式，按「出發實測」開到城市　（F1 收起）";
 
     GridBuilder builder;
@@ -61,6 +62,22 @@ public class FactoryMenu : MonoBehaviour
     // ───── 給 AssemblyHud 用 ─────
     public bool InAssembly => mode == Mode.Assembly;
     public void OpenOrders() { SetMode(Mode.Orders); }
+
+    /// <summary>離開組裝：從哪裡進來就回到哪裡（自由組裝 → 「自由組裝」鍵；委託 → 訂單列表上那位顧客）。</summary>
+    public void BackFromAssembly()
+    {
+        var cm = TestDriveSession.CurrentCommission;
+        if (OrderBook.Free || cm == null)
+        {
+            SetMode(Mode.None);
+            GamepadNav.Focus(assemblyBtn.gameObject);
+            return;
+        }
+        SetMode(Mode.Orders);
+        var all = CommissionBook.All;
+        for (int i = 0; i < all.Count && i < tileBtns.Length; i++)
+            if (all[i] == cm) { GamepadNav.Focus(tileBtns[i].gameObject); break; }
+    }
     public void DepartFromUI() { Depart(); }
     public void ToggleDriveFromUI() { ToggleDrive(); }
     public static string DriveLabel => TestDriveSession.NpcDrive ? "駕駛：NPC 自動" : "駕駛：玩家親駕";
@@ -75,11 +92,12 @@ public class FactoryMenu : MonoBehaviour
             // 紅框外不能放零件；主體到訂單上限就不能再放；零件負荷超過訂單能撐的上限也不能放
             builder.placeCheck = (cell, def) =>
             {
-                var o = OrderBook.Current;
-                if (!SizeLimitFrame.InBounds(cell, VehicleClasses.Limit(o.vehicleClass))) return "紅框外不能放零件";
+                var o = OrderBook.Current;   // 自由組裝 = null：沒有紅框、主體上限
+                if (o != null && !SizeLimitFrame.InBounds(cell, VehicleClasses.Limit(o.vehicleClass))) return "紅框外不能放零件";
                 var ch = builder.CurrentChassis;
                 if (def != null && def.type != PartType.Chassis && !def.IsWheel && ch != null && !ch.InCargoZone(cell))
                     return ch.name + "只能把東西放在綠框的載貨區（後貨架、前籃、兩側）";
+                if (o == null) return null;
                 if (def != null && def.type == PartType.Body && o.maxBody > 0 && CountBodies() >= o.maxBody)
                     return "主體已達訂單上限（" + o.maxBody + " 格）";
                 if (def != null && def.load > 0f && o.maxBody > 0)
@@ -108,8 +126,8 @@ public class FactoryMenu : MonoBehaviour
         // 從城市實測回來就直接回到組裝
         // 接著上次的委託（尺寸紅框、檢查表跟著它）
         var cm = TestDriveSession.CurrentCommission;
-        if (cm != null) OrderBook.Current = cm.Order;
-        else if (CommissionBook.All.Count > 0) OrderBook.Current = CommissionBook.All[0].Order;
+        if (cm != null) { OrderBook.Free = false; OrderBook.Current = cm.Order; }
+        else if (!OrderBook.Free && CommissionBook.All.Count > 0) OrderBook.Current = CommissionBook.All[0].Order;
         SetMode(TestDriveSession.OpenOrders ? Mode.Orders : TestDriveSession.ReturningToFactory ? Mode.Assembly : Mode.None);
         TestDriveSession.OpenOrders = false;
         RefreshDrive();
@@ -137,9 +155,9 @@ public class FactoryMenu : MonoBehaviour
 
         ordersBtn = MenuButton(pr, "顧客訂單", -180f);
         ordersBtn.onClick.AddListener(() => SetMode(mode == Mode.Orders ? Mode.None : Mode.Orders));
-        assemblyBtn = MenuButton(pr, "組裝", -290f);
-        assemblyBtn.onClick.AddListener(() => SetMode(mode == Mode.Assembly ? Mode.None : Mode.Assembly));
-        assemblyBtn.gameObject.SetActive(showAssemblyButton);
+        // 自由組裝：不接委託，沒有尺寸紅框、主體上限（沒有關卡限制）
+        assemblyBtn = MenuButton(pr, "自由組裝", -290f);
+        assemblyBtn.onClick.AddListener(FreeAssembly);
         float y0 = showAssemblyButton ? -420f : -310f;   // 組裝鍵隱藏時，下面的按鈕往上補
 
         // 出發實測：選好駕駛模式，把組好的車開到城市
@@ -148,8 +166,9 @@ public class FactoryMenu : MonoBehaviour
         departBtn = MenuButton(pr, "出發實測", y0 - 110f);
         UiKit.SetButtonColor(departBtn, new Color(0.13f, 0.45f, 0.26f, 1f));
         departBtn.onClick.AddListener(Depart);
-        var dnote = UiKit.Label(pr, "DriveNote", "到城市後按 N 也能切換", 20, FontStyle.Normal, new Color(1f, 1f, 1f, 0.5f));
-        UiKit.Anchor(dnote.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, y0 - 205f), new Vector2(300, 40));
+        // 右邊只留「顧客訂單」「自由組裝」：駕駛模式、出發實測在組裝畫面裡（AssemblyHud）
+        driveBtn.gameObject.SetActive(false);
+        departBtn.gameObject.SetActive(false);
 
         // 組裝時的訂單檢查表
         var rb = UiKit.Panel(pr, "OrderCheck", new Color(1f, 1f, 1f, 0.06f));
@@ -169,6 +188,7 @@ public class FactoryMenu : MonoBehaviour
         BuildOrderGrid(op.rectTransform);
         BuildOrderDetail(op.rectTransform);
         ShowGrid();
+        SetupOrderNav();
 
         // 操作指南：放在畫面上方（下方留給試駕的時速）
         hintBg = UiKit.Panel(canvas.transform, "HintBg", new Color(0f, 0f, 0f, 0.55f));
@@ -336,10 +356,15 @@ public class FactoryMenu : MonoBehaviour
 
     void ShowGrid()
     {
+        // 手把：從詳細回來選回剛剛那一位，第一次打開選第一位（林阿嬤）
+        int back = 0;
+        if (viewing != null) { var all = CommissionBook.All; for (int i = 0; i < all.Count; i++) if (all[i] == viewing) back = i; }
         viewing = null;
         gridView.SetActive(true);
         detailView.SetActive(false);
         RefreshTiles();
+        if (tileBtns != null && tileBtns.Length > 0) GamepadNav.Focus(tileBtns[Mathf.Clamp(back, 0, tileBtns.Length - 1)].gameObject);
+        if (ordersBtn != null) RefreshMenuNav();
     }
 
     void ShowDetail(Commission c)
@@ -356,6 +381,7 @@ public class FactoryMenu : MonoBehaviour
         BuildSummary(c);
         bool ok = PlayerProgress.IsAvailable(c);
         startBtn.interactable = ok;
+        GamepadNav.Focus(ok ? startBtn.gameObject : detailView.transform.Find("Back").gameObject);
         startBtn.GetComponentInChildren<Text>().text = !ok ? "口碑不夠（需要 " + c.requiredReputation + "）"
             : TestDriveSession.CommissionId == c.id ? "繼續組裝" : "開始組裝";
     }
@@ -442,12 +468,50 @@ public class FactoryMenu : MonoBehaviour
         return k.ToString();
     }
 
+    /// <summary>自由組裝：不接委託、沒有尺寸紅框和主體上限。從委託切過來時車子清空重蓋。</summary>
+    void FreeAssembly()
+    {
+        if (!OrderBook.Free && builder != null) builder.ResetCar();
+        TestDriveSession.CommissionId = 0;
+        OrderBook.Free = true;
+        SetMode(Mode.Assembly);
+    }
+
+    // ───────── 手把：訂單格子的方向鍵 ─────────
+    // 格子之間照 3 欄跳；要按 A（確定）才進得去、按 B（返回）才出得來，方向鍵不會跑出格子
+
+    void SetupOrderNav()
+    {
+        if (tileBtns == null) return;
+        const int cols = 3;
+        int n = tileBtns.Length;
+        for (int i = 0; i < n; i++)
+        {
+            int c = i % cols;
+            var nv = new Navigation { mode = Navigation.Mode.Explicit };
+            nv.selectOnLeft = c > 0 ? tileBtns[i - 1] : null;
+            nv.selectOnRight = c < cols - 1 && i + 1 < n ? tileBtns[i + 1] : null;   // 不會用方向鍵跑出去（B 才出去）
+            nv.selectOnUp = i - cols >= 0 ? tileBtns[i - cols] : null;
+            nv.selectOnDown = i + cols < n ? tileBtns[i + cols] : null;
+            tileBtns[i].navigation = nv;
+        }
+        RefreshMenuNav();
+    }
+
+    /// <summary>右邊兩顆：只能上下互跳。</summary>
+    void RefreshMenuNav()
+    {
+        ordersBtn.navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnDown = assemblyBtn, selectOnUp = assemblyBtn };
+        assemblyBtn.navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnUp = ordersBtn, selectOnDown = ordersBtn };
+    }
+
     void StartAssembly()
     {
         if (viewing == null || !PlayerProgress.IsAvailable(viewing)) return;
         // 接新的委託：格子清空重蓋（「繼續組裝」同一張委託才保留原本的車）
         if (TestDriveSession.CommissionId != viewing.id && builder != null) builder.ResetCar();
         TestDriveSession.CommissionId = viewing.id;
+        OrderBook.Free = false;
         OrderBook.Current = viewing.Order;
         SetMode(Mode.Assembly);
     }
@@ -490,7 +554,7 @@ public class FactoryMenu : MonoBehaviour
         var o = OrderBook.Current;
         var c = OrderCheck.Evaluate(o, bp);
         if (c.bodyOk) return true;
-        err = "主體 " + c.bodyCount + " 格，超過訂單上限 " + o.maxBody + " 格";
+        err = "主體 " + c.bodyCount + " 格，超過訂單上限 " + (o != null ? o.maxBody : 0) + " 格";
         return false;
     }
 
@@ -512,11 +576,18 @@ public class FactoryMenu : MonoBehaviour
     // 組裝時，畫面上方：預設一行按鍵提示（F1 展開完整說明＋紅框狀態）；有方塊超出紅框時一定會提醒
     void Update()
     {
+        // 返回（手把 B／滑鼠右鍵）：訂單詳細 → 訂單列表 → 收起
+        if (GamepadNav.MenuContext && GameInput.MenuBackPressed && mode == Mode.Orders)
+        {
+            if (detailView != null && detailView.activeSelf) ShowGrid();
+            else { SetMode(Mode.None); GamepadNav.Focus(ordersBtn.gameObject); }
+        }
+
         var kb = Keyboard.current;
         if (mode == Mode.Assembly)
         {
             // 組裝畫面交給 AssemblyHud（F1 開關說明）
-            if (kb != null && kb.f1Key.wasPressedThisFrame && GUIUtility.keyboardControl == 0 && hud != null) hud.ToggleGuide();
+            if (GameInput.GuidePressed && hud != null) hud.ToggleGuide();   // F1／手把 L3
             return;
         }
 
@@ -544,6 +615,7 @@ public class FactoryMenu : MonoBehaviour
         ordersPanel.SetActive(m == Mode.Orders);
         menuRect.gameObject.SetActive(m != Mode.Assembly);   // 組裝時右側選單收起來（AssemblyHud 有「訂單」和 GO）
         if (m == Mode.Orders) ShowGrid();
+        RefreshMenuNav();
         if (builder != null) builder.enabled = m == Mode.Assembly;
 
         switch (m)

@@ -5,23 +5,27 @@ public class PlayerVehicleInput : MonoBehaviour
 {
     IVehicleController vehicle;
 
+    /// <summary>現在有幾台車在給玩家開（GamepadNav：開車時不操作選單）。</summary>
+    public static int ActiveCount { get; private set; }
+    void OnEnable() { ActiveCount++; }
+    void OnDisable() { ActiveCount = Mathf.Max(0, ActiveCount - 1); }
+
     void Update()
     {
         if (vehicle == null) vehicle = GetComponent<IVehicleController>();
-        var kb = Keyboard.current;
-        if (kb == null || vehicle == null) return;
+        if (vehicle == null) return;
 
-        float throttle = (kb.wKey.isPressed || kb.upArrowKey.isPressed) ? 1f : 0f;
-        bool back = kb.sKey.isPressed || kb.downArrowKey.isPressed;
-        float steer = ((kb.dKey.isPressed || kb.rightArrowKey.isPressed) ? 1f : 0f)
-                    - ((kb.aKey.isPressed || kb.leftArrowKey.isPressed) ? 1f : 0f);
-        float brake = kb.leftShiftKey.isPressed ? 1f : 0f;
-        bool handbrake = kb.spaceKey.isPressed;
+        // 鍵盤 WASD／方向鍵，手把 RT 油門、LT 倒車、左搖桿轉向（GameInput）
+        float throttle = GameInput.Throttle;
+        float back = GameInput.Reverse;
+        float steer = GameInput.Steer;
+        float brake = GameInput.Brake;
+        bool handbrake = GameInput.Handbrake;
 
-        if (back)
+        if (back > 0f)
         {
-            if (ForwardSpeed() > 1f) brake = 1f;   // 還在往前衝，S 先當煞車
-            else throttle = -1f;
+            if (ForwardSpeed() > 1f) brake = Mathf.Max(brake, back);   // 還在往前衝，S／LT 先當煞車
+            else throttle = -back;
         }
 
         vehicle.SetInput(throttle, steer, brake, handbrake);

@@ -156,6 +156,7 @@ public class GridBuilder : MonoBehaviour
     void OnDisable()
     {
         if (ghost != null) ghost.SetActive(false);
+        HidePadCursor();
     }
 
     void Update()
@@ -179,22 +180,21 @@ public class GridBuilder : MonoBehaviour
             return;
         }
 
-        if (!typing && kb != null && kb.tKey.wasPressedThisFrame) ToggleTestDrive();
-        if (testDriving) { ghost.SetActive(false); return; }
+        if (!typing && GameInput.TestDrivePressed) ToggleTestDrive();   // T／手把 View
+        if (testDriving) { ghost.SetActive(false); HidePadCursor(); return; }
 
-        // 數字鍵 1~9、0 切換零件（前 10 個）
-        if (!typing && kb != null)
-            for (int i = 0; i < Mathf.Min(10, PartCatalog.All.Length); i++)
-                if (kb[i < 9 ? Key.Digit1 + i : Key.Digit0].wasPressedThisFrame) Select(i);
-
-        // Q 垂直轉、E 水平轉（只有車身零件：薄板、長條、小方塊）
-        if (!typing && kb != null && PartCatalog.All[selected].rotatable)
+        // 轉向：Q／手把 Y，一個鍵輪流換：平放 → 前後立 → 左右立（只有車身零件：薄板）
+        // （數字鍵 1／3 現在是換類別，不再用數字鍵選零件）
+        if (!typing && PartCatalog.All[selected].rotatable && padCanPlace)
         {
             int before = slabAxis;
-            if (kb.qKey.wasPressedThisFrame) slabAxis = slabAxis == 1 ? 2 : slabAxis == 2 ? 1 : 1;   // 垂直轉：平放 ↔ 前後立
-            if (kb.eKey.wasPressedThisFrame) slabAxis = slabAxis == 0 ? 2 : slabAxis == 2 ? 0 : 0;   // 水平轉：前後立 ↔ 左右立
+            if (GameInput.PadRotatePressed) slabAxis = slabAxis == 1 ? 2 : slabAxis == 2 ? 0 : 1;
             if (slabAxis != before) RebuildGhost();
         }
+
+        // 手把拼裝：3D 格子游標（滑鼠不動時）
+        if (!typing && GamepadNav.CursorMode && GamepadNav.BuildMode) { PadBuild(); return; }   // 手把或鍵盤（WASD）
+        HidePadCursor();
 
         bool altHeld = kb != null && kb.leftAltKey.isPressed;
         if (overPanel || altHeld || typing) { ghost.SetActive(false); return; }
@@ -207,9 +207,9 @@ public class GridBuilder : MonoBehaviour
             return;
         }
 
-        // 右鍵：刪除
+        // E：拆除滑鼠指著的零件（右鍵現在是「返回」）
         Vector3Int target;
-        if (mouse.rightButton.wasPressedThisFrame && cells.TryGetValue(hit.collider.gameObject, out target))
+        if (!typing && GameInput.PadRemovePressed && cells.TryGetValue(hit.collider.gameObject, out target))
         {
             RemoveBlock(target);
             return;
@@ -245,24 +245,175 @@ public class GridBuilder : MonoBehaviour
         ghost.transform.rotation = vehicleRoot.rotation;
 
         // 左鍵：放置
-        if (mouse.leftButton.wasPressedThisFrame)
+        if (mouse.leftButton.wasPressedThisFrame) TryPlace(anchor, size);
+    }
+
+    /// <summary>照規則放現在選的零件（紅框、解鎖、數量上限）；不能放就把原因寫進 hint。</summary>
+    void TryPlace(Vector3Int anchor, Vector3Int size)
+    {
+        PartDef def = PartCatalog.All[selected];
+        string blocked = null;
+        if (placeCheck != null)
+            foreach (var c in PartDef.Cells(anchor, size)) { blocked = placeCheck(c, def); if (blocked != null) break; }
+        if (blocked != null)
+            hint = blocked;
+        else if (!PlayerProgress.IsUnlocked(def))
+            hint = def.displayName + " 還沒解鎖（" + def.unlockCost + " 點）";
+        else if (def.maxPerCar > 0 && CountOf(def.type) >= def.maxPerCar)
+            hint = def.displayName + " 一台車最多 " + def.maxPerCar + " 個";
+        else
         {
-            PartDef def = PartCatalog.All[selected];
-            string blocked = null;
-            if (placeCheck != null)
-                foreach (var c in PartDef.Cells(anchor, size)) { blocked = placeCheck(c, def); if (blocked != null) break; }
-            if (blocked != null)
-                hint = blocked;
-            else if (!PlayerProgress.IsUnlocked(def))
-                hint = def.displayName + " 還沒解鎖（" + def.unlockCost + " 點）";
-            else if (def.maxPerCar > 0 && CountOf(def.type) >= def.maxPerCar)
-                hint = def.displayName + " 一台車最多 " + def.maxPerCar + " 個";
-            else
+            PlaceBlock(anchor, def, CurrentRot());
+            hint = "";
+        }
+    }
+
+    // ───────────────────────── 手把：3D 格子游標 ─────────────────────────
+    // 左搖桿：前後左右移一格（跟著鏡頭方向）　RT／LT：上／下一層
+    // A：放　X：拿掉游標所在格的零件　鏡頭中心慢慢跟著游標
+
+    Vector3Int padCell;
+    /// <summary>AssemblyHud 每格設定：手把 A 能不能放零件（選到的是零件）、X 能不能拿掉（配備分頁的 X 是降級）。</summary>
+    public bool padCanPlace = true, padCanRemove = true;
+    bool padInit, moveHeld, liftHeld;
+    float moveNext, liftNext;
+    Transform padRoot;
+    Transform[] padEdges;
+    Transform padDrop;
+    Material padMat;
+    static readonly Color PadFree = new Color(1f, 0.85f, 0.2f), PadBlocked = new Color(1f, 0.3f, 0.22f);
+
+    void PadBuild()
+    {
+        EnsurePadCursor();
+        if (!padInit) { padCell = new Vector3Int(0, TopOf(0, 0), 0); padInit = true; }
+
+        float now = Time.unscaledTime;
+        Vector3Int step = Vector3Int.zero;
+        Vector2 mv = GameInput.PadMove;
+        if (mv.sqrMagnitude > 0.25f)
+        {
+            if (now >= moveNext)
             {
-                PlaceBlock(anchor, def, CurrentRot());
-                hint = "";
+                Vector3 f = cam.transform.forward; f.y = 0f;
+                Vector3 r = cam.transform.right; r.y = 0f;
+                Vector3 w = vehicleRoot.InverseTransformDirection(r.normalized * mv.x + f.normalized * mv.y);
+                step = Mathf.Abs(w.x) >= Mathf.Abs(w.z) ? new Vector3Int(w.x > 0f ? 1 : -1, 0, 0) : new Vector3Int(0, 0, w.z > 0f ? 1 : -1);
+                moveNext = now + (moveHeld ? 0.09f : 0.28f);   // 按住：先停一下再連續移動
+                moveHeld = true;
             }
         }
+        else { moveHeld = false; moveNext = 0f; }
+
+        float lift = GameInput.PadLift;
+        if (Mathf.Abs(lift) > 0.4f)
+        {
+            if (now >= liftNext)
+            {
+                step.y = lift > 0f ? 1 : -1;
+                liftNext = now + (liftHeld ? 0.12f : 0.3f);
+                liftHeld = true;
+            }
+        }
+        else { liftHeld = false; liftNext = 0f; }
+
+        padCell += step;
+        padCell.x = Mathf.Clamp(padCell.x, -24, 24);
+        padCell.y = Mathf.Clamp(padCell.y, 0, 24);
+        padCell.z = Mathf.Clamp(padCell.z, -24, 24);
+
+        // 多格零件：以游標那一格為準，往 +x、+y、+z 長（2 格寬的零件剛好蓋住游標和右邊一格）
+        Vector3Int size = ghostSize;
+        Vector3Int anchor = padCell - new Vector3Int((size.x - 1) / 2, 0, (size.z - 1) / 2);
+        bool free = true;
+        foreach (var c in PartDef.Cells(anchor, size))
+            if (c.y < 0 || occ.ContainsKey(c)) { free = false; break; }
+
+        ghost.SetActive(free && padCanPlace);
+        GhostAnchor = anchor;
+        ghost.transform.position = CenterOf(anchor, size);
+        ghost.transform.rotation = vehicleRoot.rotation;
+
+        // 游標框：可以放 = 黃框框住預覽；擋住 = 紅框框住擋路的零件（X 拿掉）
+        GameObject under;
+        occ.TryGetValue(padCell, out under);
+        Vector3Int boxA = anchor, boxS = size;
+        if (under != null && (!free || !padCanPlace)) { var bi = under.GetComponent<BlockInfo>(); boxA = cells[under]; boxS = bi.size; }
+        else if (!padCanPlace) { boxA = padCell; boxS = Vector3Int.one; }
+        ShowPadBox(boxA, boxS, under != null && (!free || !padCanPlace) ? PadBlocked : PadFree);
+
+        if (orbit != null && orbit.followTarget == null)
+            orbit.center = Vector3.Lerp(orbit.center, CenterOf(anchor, size), 1f - Mathf.Exp(-5f * Time.unscaledDeltaTime));
+
+        if (GameInput.PadPlacePressed && padCanPlace)
+        {
+            if (free) TryPlace(anchor, size);
+            else hint = under != null ? "這裡有零件了（X 拿掉，或 RT 往上一層）" : "這裡放不下";
+        }
+        else if (GameInput.PadRemovePressed && padCanRemove)
+        {
+            if (under != null) RemoveBlock(cells[under]);
+            else hint = "游標這一格是空的";
+        }
+    }
+
+    /// <summary>這一欄（x, z）最上面那個零件的上一格；整欄空的回傳 0。</summary>
+    int TopOf(int x, int z)
+    {
+        int top = 0;
+        foreach (var c in occ.Keys) if (c.x == x && c.z == z && c.y + 1 > top) top = c.y + 1;
+        return top;
+    }
+
+    void EnsurePadCursor()
+    {
+        if (padRoot != null) { if (!padRoot.gameObject.activeSelf) padRoot.gameObject.SetActive(true); return; }
+        padRoot = new GameObject("PadCursor").transform;
+        padMat = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
+        padEdges = new Transform[12];
+        for (int i = 0; i < 13; i++)
+        {
+            var g = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            Destroy(g.GetComponent<Collider>());   // 不能擋到滑鼠射線
+            g.layer = 2;   // Ignore Raycast
+            g.GetComponent<Renderer>().sharedMaterial = padMat;
+            g.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            g.transform.SetParent(padRoot, false);
+            if (i < 12) padEdges[i] = g.transform; else padDrop = g.transform;
+        }
+    }
+
+    void HidePadCursor()
+    {
+        if (padRoot != null && padRoot.gameObject.activeSelf) padRoot.gameObject.SetActive(false);
+    }
+
+    void ShowPadBox(Vector3Int a, Vector3Int s, Color col)
+    {
+        // 閃一下比較好找
+        float k = 0.75f + 0.25f * Mathf.Abs(Mathf.Sin(Time.unscaledTime * 6f));
+        padMat.SetColor("_BaseColor", col * k);
+        // 跟 CenterOf 一樣：格子座標直接 × 格子大小就是世界座標
+        Vector3 mn = new Vector3(a.x, a.y, a.z) * cellSize;
+        Vector3 mx = new Vector3(a.x + s.x, a.y + s.y, a.z + s.z) * cellSize;
+        Vector3 c = (mn + mx) * 0.5f, d = mx - mn;
+        float t = cellSize * 0.07f;
+        int i = 0;
+        foreach (float y in new[] { mn.y, mx.y }) foreach (float z in new[] { mn.z, mx.z }) Edge(i++, new Vector3(c.x, y, z), new Vector3(d.x + t, t, t));
+        foreach (float x in new[] { mn.x, mx.x }) foreach (float z in new[] { mn.z, mx.z }) Edge(i++, new Vector3(x, c.y, z), new Vector3(t, d.y + t, t));
+        foreach (float x in new[] { mn.x, mx.x }) foreach (float y in new[] { mn.y, mx.y }) Edge(i++, new Vector3(x, y, c.z), new Vector3(t, t, d.z + t));
+        // 往下的細線：看得出游標離地多高
+        float ground = 0f;
+        float h = Mathf.Max(0f, mn.y - ground);
+        padDrop.gameObject.SetActive(h > 0.01f);
+        padDrop.position = new Vector3(c.x, ground + h * 0.5f, c.z);
+        padDrop.localScale = new Vector3(t * 0.6f, h, t * 0.6f);
+    }
+
+    void Edge(int i, Vector3 pos, Vector3 scale)
+    {
+        padEdges[i].position = pos;
+        padEdges[i].localScale = scale;
     }
 
     // ───────────────────────── 試駕 ─────────────────────────
@@ -385,7 +536,7 @@ public class GridBuilder : MonoBehaviour
             else { hint = def.displayName + " 需要 " + def.unlockCost + " 點，目前 " + PlayerProgress.Points + " 點"; return; }
         }
         selected = index;
-        if (def.rotatable) hint = def.displayName + "：Q／E 換方向（平放、直立）";
+        // 轉向的按鍵寫在右下的操作指南（Q／手把 Y）
         RebuildGhost();
     }
 

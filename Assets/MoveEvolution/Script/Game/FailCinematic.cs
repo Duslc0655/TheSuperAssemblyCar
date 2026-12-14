@@ -211,10 +211,7 @@ public class FailCinematic : MonoBehaviour
 
     static bool SkipPressed()
     {
-        var kb = Keyboard.current;
-        var m = Mouse.current;
-        return (kb != null && (kb.spaceKey.wasPressedThisFrame || kb.enterKey.wasPressedThisFrame))
-            || (m != null && m.leftButton.wasPressedThisFrame);
+        return GameInput.SkipPressed;   // 空白、Enter、左鍵、手把 A
     }
 
     void SetTime(float ts)

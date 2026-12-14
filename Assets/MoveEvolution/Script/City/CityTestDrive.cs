@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UI;
@@ -28,6 +29,7 @@ public class CityTestDrive : MonoBehaviour
     bool npc;
 
     Canvas canvas;
+    GameObject drivePrompts;   // 手把的駕駛提示（開車時才顯示）
     Text modeText, statusText;
     Button modeBtn;
     FactoryExitCutscene cutscene;
@@ -201,26 +203,26 @@ public class CityTestDrive : MonoBehaviour
         // 過場中：Esc 跳過，其他按鍵不理
         if (cutscene != null && cutscene.Playing)
         {
-            var k = Keyboard.current;
-            if (k != null && k.escapeKey.wasPressedThisFrame) cutscene.Skip();
+            if (GameInput.BackPressed) cutscene.Skip();   // Esc／手把 Start
             return;
         }
+
+        if (drivePrompts != null && drivePrompts.activeSelf != (PlayerVehicleInput.ActiveCount > 0)) drivePrompts.SetActive(PlayerVehicleInput.ActiveCount > 0);
 
         if (traffic == null) traffic = FindFirstObjectByType<CityTraffic>();
         if (traffic != null) traffic.keepClearOf = CarTransform;
         if (orbit != null) orbit.followTarget = CarTransform;   // 方塊車撞斷時主車體會換
 
-        var kb = Keyboard.current;
-        if (kb != null)
+        // 鍵盤 N／R／Esc，手把 View／Y／Start
         {
-            if (kb.nKey.wasPressedThisFrame) ToggleMode();
-            if (kb.rKey.wasPressedThisFrame)
+            if (GameInput.ToggleDriverPressed) ToggleMode();
+            if (GameInput.ResetPressed)
             {
                 // 委託中按 R：整趟重來（乘客、事件都重置）
                 if (level != null) TestDriveSession.GoToCity(TestDriveSession.Blueprint, npc);
                 else Respawn();
             }
-            if (kb.escapeKey.wasPressedThisFrame) Back();
+            if (GameInput.BackPressed) Back();
         }
 
         if (statusText != null)
@@ -262,17 +264,36 @@ public class CityTestDrive : MonoBehaviour
         UiKit.Anchor((RectTransform)modeBtn.transform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -10f), new Vector2(340f, 54f));
         modeText = modeBtn.GetComponentInChildren<Text>();
         modeBtn.onClick.AddListener(ToggleMode);
+        PadGlyph.Badge(modeBtn, PadBtn.View, 34f);
 
         const string K = "<color=#ffd27a>";
         var help = UiKit.Label(pr, "Help",
-            K + "N</color> 切換　" + K + "R</color> " + (level != null ? "重來" : "放回車道"),
+            K + "N</color>／" + K + "View</color> 切換\n" + K + "R</color>／" + K + "Y</color> " + (level != null ? "重來" : "放回車道"),
             20, FontStyle.Normal, new Color(1f, 1f, 1f, 0.85f), TextAnchor.MiddleLeft);
         help.supportRichText = true;
-        UiKit.Anchor(help.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(14f, 12f), new Vector2(200f, 44f));
+        UiKit.Anchor(help.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(14f, 8f), new Vector2(200f, 52f));
 
         var back = UiKit.Button(pr, "BackBtn", "Esc 回車廠", 20, new Color(0.80f, 0.20f, 0.18f, 1f));
         UiKit.Anchor((RectTransform)back.transform, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-10f, 12f), new Vector2(140f, 44f));
         back.onClick.AddListener(Back);
+        PadGlyph.Badge(back, PadBtn.Start, 32f);
+        // 手把：左下那行按鍵說明換成圖示提示
+        PadOnly.Add(help.gameObject, true);
+        var pp = new PadPrompts(pr, "PadPrompts", 32f, 0f);
+        pp.root.anchorMin = pp.root.anchorMax = new Vector2(0f, 0f);
+        pp.root.sizeDelta = new Vector2(0f, 36f);
+        pp.root.anchoredPosition = new Vector2(16f, 34f);
+        pp.Set(new List<PadPrompts.Item> { new PadPrompts.Item(level != null ? "重來" : "放回車道", PadBtn.Y) });
+
+        // 手把：畫面下方的駕駛提示
+        var dp = new PadPrompts(canvas.transform, "DrivePrompts", 34f, 1f);
+        dp.root.anchorMin = dp.root.anchorMax = new Vector2(1f, 0f);
+        dp.root.sizeDelta = new Vector2(0f, 38f);
+        dp.root.anchoredPosition = new Vector2(-48f, 56f);
+        dp.Set(new List<PadPrompts.Item> {
+            new PadPrompts.Item("油門", PadBtn.RT), new PadPrompts.Item("煞車／倒車", PadBtn.LT), new PadPrompts.Item("轉向", PadBtn.LStick),
+            new PadPrompts.Item("手煞車", PadBtn.A), new PadPrompts.Item("視角", PadBtn.RStick) });
+        drivePrompts = dp.root.gameObject;
 
         statusText = UiKit.Label(canvas.transform, "Status", "", 28, FontStyle.Bold, new Color(1f, 0.75f, 0.4f));
         UiKit.Anchor(statusText.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, level != null ? -200f : -30f), new Vector2(900f, 90f));

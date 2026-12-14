@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
@@ -86,7 +86,7 @@ public static class CarShell
     {
         if (blocks == null) return;
         eq = equip ?? new Equipment();
-        bool on = Enabled && PartFactory.UseModels;
+        bool on = Enabled && PartFactory.UseModels && !HasTwoWheelChassis(blocks);   // 機車上的主體當貨箱，不畫汽車車殼
 
         // 清掉上一次的車殼；主體、薄板原本的外觀藏起來（改由車殼畫）
         foreach (var kv in blocks)
@@ -103,7 +103,7 @@ public static class CarShell
                 }
             }
             var vis = t.Find("Visual");
-            if (vis != null && (IsBodyLike(kv.Value) || TypeOf(kv.Value) == PartType.CargoBox)) vis.gameObject.SetActive(!on);
+            if (vis != null && (IsBodyLike(kv.Value) || ProceduralBasket(kv.Value))) vis.gameObject.SetActive(!on);   // 載物籃有美術模型就用模型，不換成程式畫的紅籃子
         }
         if (!on) { Recapture(blocks); return; }
         EnsureMaterials();
@@ -204,7 +204,7 @@ public static class CarShell
                 mesh = BuildWedge(e, slopeF, slopeR, zfB, zfT, zbB, zbT, out profile);
             }
             else mesh = BuildMesh(e);
-            shell.gameObject.AddComponent<MeshFilter>().sharedMesh = mesh;
+            OwnedMesh.Assign(shell.gameObject, mesh);   // 網格跟著物件一起刪，不然每次重畫都會留下舊網格
             shell.gameObject.AddComponent<MeshRenderer>().sharedMaterial = paintMat;
 
             if (isCabin)
@@ -251,6 +251,26 @@ public static class CarShell
         EquipmentLooks(bodies, cabin, colTop, frontLamp, cellObj);
         SeatWindshields(blocks, occ, cellSize);
         Recapture(blocks);
+    }
+
+    static bool HasTwoWheelChassis(Dictionary<Vector3Int, GameObject> blocks)
+    {
+        foreach (var kv in blocks)
+        {
+            var bi = kv.Value != null ? kv.Value.GetComponent<BlockInfo>() : null;
+            if (bi == null || bi.def == null || bi.def.chassisId == null) continue;
+            var c = ChassisCatalog.Find(bi.def.chassisId);
+            if (c != null && c.IsTwoWheel) return true;
+        }
+        return false;
+    }
+
+    // 載物籃沒有美術模型時，才用程式畫的紅色塑膠籃（相鄰的會拼成一個大籃子）
+    static bool ProceduralBasket(GameObject g)
+    {
+        if (TypeOf(g) != PartType.CargoBox) return false;
+        var pv = g.GetComponent<PartVisual>();
+        return pv == null || !pv.IsModel;
     }
 
     static bool IsBodyLike(GameObject g)
@@ -431,14 +451,14 @@ public static class CarShell
         Vector3 o1 = nrm * 0.004f;
         Quad(v, t, A + o1 + Vector3.right * -0.5f, A + o1 + Vector3.right * 0.5f, B + o1 + Vector3.right * 0.5f, B + o1 + Vector3.right * -0.5f, nrm);
         var fr = new GameObject("SlopeFrame"); fr.transform.SetParent(shell, false);
-        fr.AddComponent<MeshFilter>().sharedMesh = Finish(v, t);
+        OwnedMesh.Assign(fr, Finish(v, t));
         fr.AddComponent<MeshRenderer>().sharedMaterial = blackMat;
 
         v = new List<Vector3>(); t = new List<int>();
         Vector3 o2 = nrm * 0.008f;
         Quad(v, t, lo + o2 + Vector3.right * xl, lo + o2 + Vector3.right * xr, hi + o2 + Vector3.right * xr, hi + o2 + Vector3.right * xl, nrm);
         var gl = new GameObject(front ? "Windshield" : "RearWindow"); gl.transform.SetParent(shell, false);
-        gl.AddComponent<MeshFilter>().sharedMesh = Finish(v, t);
+        OwnedMesh.Assign(gl, Finish(v, t));
         gl.AddComponent<MeshRenderer>().sharedMaterial = glassMat;
 
         // 雨刷：擋風玻璃最下面那一格，貼著玻璃斜放一支黑色雨刷
@@ -488,7 +508,7 @@ public static class CarShell
             var g = new GameObject("Fender");
             g.transform.SetParent(hs, false);
             g.transform.localPosition = new Vector3(0f, d.y, d.z);
-            g.AddComponent<MeshFilter>().sharedMesh = ArcMesh(Mathf.Min(xin, xout), Mathf.Max(xin, xout), R, 0.12f, 12f, 168f);
+            OwnedMesh.Assign(g, ArcMesh(Mathf.Min(xin, xout), Mathf.Max(xin, xout), R, 0.12f, 12f, 168f));
             g.AddComponent<MeshRenderer>().sharedMaterial = paintMat;
         }
     }
@@ -520,7 +540,7 @@ public static class CarShell
     {
         foreach (var kv in blocks)
         {
-            if (TypeOf(kv.Value) != PartType.CargoBox) continue;
+            if (!ProceduralBasket(kv.Value)) continue;
             var c = kv.Key;
             var deco = new GameObject(SeatDecorName).transform;
             deco.SetParent(kv.Value.transform, false);
@@ -531,7 +551,7 @@ public static class CarShell
             {
                 if (d == 2 || d == 3) continue;
                 GameObject n;
-                if (occ.TryGetValue(c + Dir[d], out n) && TypeOf(n) == PartType.CargoBox) continue;   // 隔壁也是籃子：打通
+                if (occ.TryGetValue(c + Dir[d], out n) && ProceduralBasket(n)) continue;   // 隔壁也是籃子：打通
                 Vector3 dir = Dir[d];
                 bool alongX = d >= 4;   // 前後的壁沿 x 方向
                 Vector3 pos = dir * (0.5f - T * 0.5f) + Vector3.up * y;
@@ -730,7 +750,7 @@ public static class CarShell
         }
         var g = new GameObject(name);
         g.transform.SetParent(parent, false);
-        g.AddComponent<MeshFilter>().sharedMesh = Finish(v, tri);
+        OwnedMesh.Assign(g, Finish(v, tri));
         g.AddComponent<MeshRenderer>().sharedMaterial = m;
     }
 

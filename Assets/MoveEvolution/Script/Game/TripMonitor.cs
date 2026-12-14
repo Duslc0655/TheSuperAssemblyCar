@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
@@ -75,6 +75,7 @@ public class TripMonitor : MonoBehaviour
 
         // 座椅與載物籃（前面的先坐）
         var seats = new List<BlockInfo>();
+        var seatT = new List<Transform>();
         var boxes = new List<BlockInfo>();
         foreach (var bi in car.MainBlocks)
         {
@@ -82,15 +83,34 @@ public class TripMonitor : MonoBehaviour
             if (bi.def.cargoSlots > 0) boxes.Add(bi);
         }
         seats.Sort((a, b) => b.cell.z.CompareTo(a.cell.z));
+        // 一個零件有好幾個座位（機車底盤：騎士＋後座）：模型裡的 SeatMarker_0、_1 標座位，沒有標記就坐零件中心
+        var seatOwner = new List<BlockInfo>();
+        foreach (var bi in seats)
+            for (int k = 0; k < bi.def.seats; k++)
+            {
+                var mk = FindDeep(bi.transform, "SeatMarker_" + k);
+                if (mk == null && k > 0) break;
+                Transform st = bi.transform;
+                if (mk != null)
+                {
+                    // 標記在模型裡，模型被縮成格子大小（城市 0.25 倍）；乘客直接掛在標記下會跟著縮小。
+                    // 改在零件本體（縮放 1）底下放一個錨點，位置對齊標記
+                    st = new GameObject("SeatAnchor_" + k).transform;
+                    st.SetParent(bi.transform, false);
+                    st.SetPositionAndRotation(mk.position, bi.transform.rotation);
+                }
+                seatT.Add(st);
+                seatOwner.Add(bi);
+            }
         boxes.Sort((a, b) => b.cell.z.CompareTo(a.cell.z));
 
         for (int i = 0; i < c.passengers.Count; i++)
         {
             var r = new Rider { spec = c.passengers[i] };
-            if (i < seats.Count)
+            if (i < seatT.Count)
             {
-                r.seat = seats[i].transform;
-                r.covered = VehicleProfile.HasRoofAbove(map, seats[i].cell);
+                r.seat = seatT[i];
+                r.covered = VehicleProfile.HasRoofAbove(map, seatOwner[i].cell);
                 r.visual = MakePassenger(r.seat, r.spec);
             }
             riders.Add(r);
@@ -108,6 +128,14 @@ public class TripMonitor : MonoBehaviour
             }
             loads.Add(l);
         }
+    }
+
+    const float MotoFlipDeg = 50f;   // 機車傾斜到這個角度就判翻車
+
+    static Transform FindDeep(Transform t, string name)
+    {
+        foreach (var c in t.GetComponentsInChildren<Transform>(true)) if (c.name == name) return c;
+        return null;
     }
 
     GameObject MakePassenger(Transform seat, PassengerSpec p)
@@ -159,6 +187,13 @@ public class TripMonitor : MonoBehaviour
         var car = level.Car;
         var rb = car != null ? car.MainBody : null;
         if (rb == null) { level.Finish(false, FailKind.CarBroken, "車子撞散了，找不到主車體"); return; }
+        // 機車底盤撞爛：馬上失敗，騎士和乘客被甩出去
+        if (car.ChassisBroken)
+        {
+            foreach (var r in riders) ThrowPassenger(r.visual);
+            level.Finish(false, FailKind.CarBroken, "機車撞爛了");
+            return;
+        }
         float dt = Time.fixedDeltaTime;
 
         Transform t = rb.transform;
@@ -198,7 +233,9 @@ public class TripMonitor : MonoBehaviour
         {
             if (FlipTimer == 0f) LastFlipContext = FlipContext();
             FlipTimer += dt;
-            if (FlipTimer > 1.2f && car.IsFlippedNow)
+            // 機車：一傾斜到 50 度就馬上判翻車（不用等）；汽車照舊：倒超過約 70 度、持續 1.2 秒
+            bool flipped = car.IsTwoWheel ? tilt >= MotoFlipDeg : (FlipTimer > 1.2f && car.IsFlippedNow);
+            if (flipped)
             {
                 foreach (var r in riders) ThrowPassenger(r.visual);
                 level.Finish(false, FailKind.Flipped, "車身傾斜 " + tilt.ToString("0") + " 度，翻車了");

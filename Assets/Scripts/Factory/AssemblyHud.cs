@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -713,8 +713,11 @@ public class AssemblyHud : MonoBehaviour
         const float h = 174f, gap = 10f, w = 132f;
         float x = 14f;
 
+        var o = OrderBook.Current;
         foreach (var cat in ChassisCatalog.Categories)
         {
+            // 訂單是機車只列兩輪、汽車只列四輪（沒有訂單就全部列）
+            if (o != null && (cat == "兩輪") != (o.vehicleClass == VehicleClass.Motorcycle)) continue;
             var label = UiKit.Label(area, "Cat_" + cat, cat, 22, FontStyle.Bold, Warn);
             UiKit.Anchor(label.rectTransform, Vector2.zero, Vector2.zero, new Vector2(x, 14f), new Vector2(34f, h));
             label.horizontalOverflow = HorizontalWrapMode.Wrap;

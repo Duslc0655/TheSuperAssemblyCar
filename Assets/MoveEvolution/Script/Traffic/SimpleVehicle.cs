@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 
 /// <summary>
 /// NPC 用的輕量街機車輛：一個剛體 + 一個碰撞盒，實作 IVehicleController。
@@ -361,7 +361,33 @@ public class SimpleVehicle : MonoBehaviour, IVehicleController
         float dv = c.impulse.magnitude / Mathf.Max(1f, rb.mass);
         if (damage != null) damage.Hit(c, dv);   // 報廢後被撞也會繼續凹
         if (Wrecked) return;
-        if (dv > spec.crashDeltaV) Wreck();
+        if (dv > spec.crashDeltaV) { Wreck(c); return; }
+        // 兩輪車很脆弱：被「車」（NPC 車、玩家車的方塊／輪子）用超過 TwoWheelCrashSpeed 的相對速度撞到就倒。
+        // 不能只看衝量：玩家車的剛體質量很小（零件重量加總），撞 220 公斤的機車幾乎算不出速度變化。
+        if (TwoWheel && c.relativeVelocity.magnitude > TwoWheelCrashSpeed && IsVehicle(c.rigidbody)) Wreck(c);
+    }
+
+    const float TwoWheelCrashSpeed = 2.0f;   // m/s（約 7 km/h）
+    public bool TwoWheel => spec.kind == VehicleKind.Motorcycle || spec.kind == VehicleKind.Bicycle;
+
+    static bool IsVehicle(Rigidbody r)
+    {
+        if (r == null) return false;
+        return r.GetComponent<SimpleVehicle>() != null || r.GetComponent<VehicleChunk>() != null || r.GetComponent<BlockInfo>() != null;
+    }
+
+    /// <summary>撞到東西報廢：記下撞擊點；兩輪車往撞擊的反方向摔倒。</summary>
+    void Wreck(Collision c)
+    {
+        Vector3 point = c.contactCount > 0 ? c.GetContact(0).point : transform.position;
+        if (damage != null) damage.Note(point, c.relativeVelocity.magnitude);
+        Wreck();
+        if (!TwoWheel) return;
+        // 從右邊被撞 → 往左倒（繞車頭軸轉），再被推一下
+        float side = Vector3.Dot(point - transform.position, transform.right) >= 0f ? 1f : -1f;
+        rb.AddTorque(transform.forward * side * Random.Range(3f, 5f), ForceMode.VelocityChange);
+        Vector3 push = c.relativeVelocity; push.y = 0f;
+        rb.AddForce(Vector3.ClampMagnitude(push * 0.35f, 4f) + Vector3.up * 1.2f, ForceMode.VelocityChange);
     }
 
     public void Wreck()
@@ -373,6 +399,7 @@ public class SimpleVehicle : MonoBehaviour, IVehicleController
         box.sharedMaterial = new PhysicsMaterial("npc_wreck") { dynamicFriction = 0.6f, staticFriction = 0.6f, bounciness = 0.1f };
         rb.linearDamping = 0.3f;
         rb.angularDamping = 0.5f;
+        if (TwoWheel) rb.centerOfMass = new Vector3(0f, spec.size.y * 0.25f, 0f);   // 重心偏高 → 站不住，一定倒
         foreach (var r in GetComponentsInChildren<Renderer>())
             foreach (var m in r.materials)   // 模型有多個材質槽，全部變暗
             {

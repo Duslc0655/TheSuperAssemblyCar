@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -109,6 +109,7 @@ public class SizeLimitFrame : MonoBehaviour
         if (!active)
         {
             if (wasActive) { frameRoot.gameObject.SetActive(false); ClearTints(); Status = ""; OutsideCount = 0; }
+            if (zoneRoot != null) zoneRoot.gameObject.SetActive(false);
             wasActive = false;
             return;
         }
@@ -120,6 +121,7 @@ public class SizeLimitFrame : MonoBehaviour
 
         var lim = VehicleClasses.Limit(order.vehicleClass);
         float cs = builder.cellSize;
+        UpdateZones(cs);
 
         // 已放的方塊
         int outside = 0, count = 0;
@@ -148,7 +150,7 @@ public class SizeLimitFrame : MonoBehaviour
             lastGhost = g;
             ghostRed = false;
             var gr = g != null ? g.GetComponentInChildren<Renderer>(true) : null;
-            if (gr != null) ghostBase = gr.material.color;
+            if (gr != null) ghostBase = PartVisual.GetColor(gr, 0);
         }
         if (g != null && g.activeSelf)
         {
@@ -181,6 +183,57 @@ public class SizeLimitFrame : MonoBehaviour
         if (outside > 0) s += "　<color=#ff7a6e>有 " + outside + " 個方塊超出紅框，不能出發實測</color>";
         else if (ghostOut) s += "　<color=#ff7a6e>紅框外不能放零件</color>";
         Status = s;
+    }
+
+    // ───────── 機車載貨區（綠框）─────────
+
+    Transform zoneRoot;
+    string lastZoneKey;
+    static Material zoneMat;
+
+    void UpdateZones(float cs)
+    {
+        if (zoneRoot == null) { zoneRoot = new GameObject("CargoZones").transform; zoneRoot.SetParent(transform, false); }
+        zoneRoot.gameObject.SetActive(true);
+        var ch = builder.CurrentChassis;
+        string key = ch != null && ch.cargoZones != null ? ch.id + cs : "";
+        if (key == lastZoneKey) return;
+        lastZoneKey = key;
+        for (int i = zoneRoot.childCount - 1; i >= 0; i--) Destroy(zoneRoot.GetChild(i).gameObject);
+        if (key == "") return;
+        if (zoneMat == null)
+        {
+            zoneMat = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+            var g = new Color(0.25f, 0.95f, 0.35f);
+            zoneMat.SetColor("_BaseColor", g);
+            zoneMat.EnableKeyword("_EMISSION");
+            zoneMat.SetColor("_EmissionColor", g * 0.8f);
+        }
+        float t = lineWidth * 0.6f;
+        foreach (var z in ch.CargoZonesWorld())
+        {
+            Vector3 mn = new Vector3(z.xMin, z.yMin, z.zMin) * cs + Vector3.one * 0.01f;
+            Vector3 mx = new Vector3(z.xMax, z.yMax, z.zMax) * cs - Vector3.one * 0.01f;
+            Vector3 c = (mn + mx) * 0.5f, s = mx - mn;
+            float[] xs = { mn.x, mx.x }, ys = { mn.y, mx.y }, zs = { mn.z, mx.z };
+            foreach (float y in ys) foreach (float zz in zs) ZoneEdge(new Vector3(c.x, y, zz), new Vector3(s.x + t, t, t));
+            foreach (float x in xs) foreach (float zz in zs) ZoneEdge(new Vector3(x, c.y, zz), new Vector3(t, s.y + t, t));
+            foreach (float x in xs) foreach (float y in ys) ZoneEdge(new Vector3(x, y, c.z), new Vector3(t, t, s.z + t));
+        }
+    }
+
+    void ZoneEdge(Vector3 pos, Vector3 size)
+    {
+        var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        DestroyImmediate(go.GetComponent<Collider>());   // 不能擋到放零件的射線
+        go.name = "ZoneEdge";
+        go.transform.SetParent(zoneRoot, false);
+        go.transform.position = pos;
+        go.transform.localScale = size;
+        var r = go.GetComponent<Renderer>();
+        r.sharedMaterial = zoneMat;
+        r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        r.receiveShadows = false;
     }
 
     void SetBox(Vector3 mn, Vector3 mx)
@@ -239,7 +292,7 @@ public class SizeLimitFrame : MonoBehaviour
         var info = block.GetComponent<BlockInfo>();
         Color baseC = info != null && info.def != null ? info.def.color : Color.white;
         Color c = red ? Color.Lerp(baseC, OutTint, 0.7f) : baseC;
-        foreach (var r in block.GetComponentsInChildren<Renderer>()) r.material.color = c;
+        foreach (var r in block.GetComponentsInChildren<Renderer>()) PartVisual.SetColor(r, c);
     }
 
     void ClearTints()
@@ -261,7 +314,10 @@ public class SizeLimitFrame : MonoBehaviour
     {
         if (g == null || red == ghostRed) return;
         ghostRed = red;
+        // 每個材質槽各自還原（模型有好幾種顏色，不能全部還原成同一色）
+        var pv = g.GetComponent<PartVisual>();
+        if (pv != null) { pv.SetTint(red ? (Color?)new Color(1f, 0.3f, 0.25f) : null, 1f); return; }
         Color c = red ? new Color(1f, 0.3f, 0.25f) : ghostBase;
-        foreach (var r in g.GetComponentsInChildren<Renderer>(true)) r.material.color = c;
+        foreach (var r in g.GetComponentsInChildren<Renderer>(true)) PartVisual.SetColor(r, c);
     }
 }

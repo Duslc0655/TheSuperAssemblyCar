@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
@@ -354,6 +354,17 @@ public class GridBuilder : MonoBehaviour
         hint = "已載入：" + bp.name + "（" + n + " 個方塊" + (skipped > 0 ? "，" + skipped + " 個舊零件略過" : "") + "）";
     }
 
+    /// <summary>整台車清空（零件、車漆、貼紙、配備都回到預設），接新委託時用。</summary>
+    public void ResetCar()
+    {
+        if (testDriving) ToggleTestDrive();
+        ClearAll();
+        paint = 0; sticker = 0;
+        equip = new Equipment();
+        tirePicked = false;
+        hint = "";
+    }
+
     void ClearAll()
     {
         foreach (var b in new List<GameObject>(blocks.Values)) Destroy(b);
@@ -386,8 +397,12 @@ public class GridBuilder : MonoBehaviour
         ghost = PartFactory.Create(gd, cellSize, ghostSize);
         ghost.name = "Ghost";
         foreach (var c in ghost.GetComponentsInChildren<Collider>()) c.enabled = false;
-        foreach (var r in ghost.GetComponentsInChildren<Renderer>())
-            r.material.color = Color.Lerp(PartCatalog.All[selected].color, Color.white, 0.45f);
+        // 有美術模型：預覽保留模型本來的顏色（跟放下去一樣）；方塊才用淡一點的零件顏色
+        var gpv = ghost.GetComponent<PartVisual>();
+        if (gpv == null || !gpv.IsModel)
+            foreach (var r in ghost.GetComponentsInChildren<Renderer>())
+                PartVisual.SetColor(r, Color.Lerp(PartCatalog.All[selected].color, Color.white, 0.45f));
+        if (gpv != null) gpv.Capture(gpv.IsModel);   // 記下預覽顏色，紅框染紅後才還原得回來
         ghost.SetActive(false);
     }
 

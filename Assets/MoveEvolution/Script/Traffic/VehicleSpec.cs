@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 
 public enum VehicleKind { Bicycle, Motorcycle, Sedan, Truck, Bus }
 
@@ -25,9 +25,9 @@ public struct VehicleSpec
         switch (k)
         {
             case VehicleKind.Bicycle:
-                return new VehicleSpec { kind = k, size = new Vector3(0.6f, 1.1f, 1.8f), mass = 85f, maxSpeedKmh = 18f, accel = 1.5f, brake = 5f, wheelbase = 1.1f, maxSteerDeg = 35f, crashDeltaV = 2.5f, laneOffset = 2.8f, color = new Color(0.2f, 0.7f, 0.3f), model = "Vehicles/NPC_Bike", wheelRadius = 0.31f };
+                return new VehicleSpec { kind = k, size = new Vector3(0.6f, 1.1f, 1.8f), mass = 85f, maxSpeedKmh = 18f, accel = 1.5f, brake = 5f, wheelbase = 1.1f, maxSteerDeg = 35f, crashDeltaV = 1.2f, laneOffset = 2.8f, color = new Color(0.2f, 0.7f, 0.3f), model = "Vehicles/NPC_Bike", wheelRadius = 0.31f };
             case VehicleKind.Motorcycle:
-                return new VehicleSpec { kind = k, size = new Vector3(0.8f, 1.2f, 2.1f), mass = 220f, maxSpeedKmh = 55f, accel = 4f, brake = 8f, wheelbase = 1.4f, maxSteerDeg = 30f, crashDeltaV = 4f, laneOffset = 1.4f, color = new Color(0.9f, 0.5f, 0.1f), model = "Vehicles/NPC_Scooter|Vehicles/NPC_Naked", wheelRadius = 0.27f };
+                return new VehicleSpec { kind = k, size = new Vector3(0.8f, 1.2f, 2.1f), mass = 220f, maxSpeedKmh = 55f, accel = 4f, brake = 8f, wheelbase = 1.4f, maxSteerDeg = 30f, crashDeltaV = 1.6f, laneOffset = 1.4f, color = new Color(0.9f, 0.5f, 0.1f), model = "Vehicles/NPC_Scooter|Vehicles/NPC_Naked", wheelRadius = 0.27f };
             case VehicleKind.Bus:
                 return new VehicleSpec { kind = k, size = new Vector3(2.5f, 3.3f, 10.0f), mass = 11000f, maxSpeedKmh = 40f, accel = 1.6f, brake = 5f, wheelbase = 4.68f, maxSteerDeg = 45f, crashDeltaV = 10f, laneOffset = 0f, color = new Color(0.10f, 0.42f, 0.78f), model = "Vehicles/NPC_Bus", wheelRadius = 0.50f };
             case VehicleKind.Truck:

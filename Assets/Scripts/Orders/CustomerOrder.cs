@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 
 using System.Collections.Generic;
 
@@ -28,7 +28,7 @@ public static class VehicleClasses
     {
         switch (c)
         {
-            case VehicleClass.Motorcycle: return new SizeLimit(6, 4, 10);   // 寬 6、高 4、長 10
+            case VehicleClass.Motorcycle: return new SizeLimit(6, 8, 10);   // 寬 6、高 8（後貨架可以疊高）、長 10
             default:                      return new SizeLimit(10, 6, 16);  // 寬 10、高 6、長 16
         }
     }

@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
@@ -63,7 +63,7 @@ public static class PartFactory
             holder.localScale = Vector3.one * cellSize;
             var piece = new GameObject(def.type.ToString());
             piece.transform.SetParent(holder, false);
-            piece.AddComponent<MeshFilter>().sharedMesh = CarShell.PieceMesh(new Vector3(size.x, size.y, size.z), Vector3.zero);
+            OwnedMesh.Assign(piece, CarShell.PieceMesh(new Vector3(size.x, size.y, size.z), Vector3.zero));
             piece.AddComponent<MeshRenderer>().sharedMaterial = CarShell.PaintMaterial;
             root.AddComponent<PartVisual>().Capture(true);
             return root;
@@ -91,7 +91,7 @@ public static class PartFactory
         if (def.IsWheel) { sc.x *= def.WheelRadiusMul; sc.z *= def.WheelRadiusMul; }
         visual.transform.localScale = sc;
         visual.transform.localEulerAngles = def.euler;
-        visual.GetComponent<Renderer>().material.color = def.color;
+        PartVisual.SetColor(visual.GetComponent<Renderer>(), def.color);   // 不複製材質（.material 會留下回收不掉的材質）
     }
 
     // 美術模型：模型做在 1×1×1 的格子裡（中心在原點、車頭朝 +Z、上方 +Y），這裡乘上格子大小

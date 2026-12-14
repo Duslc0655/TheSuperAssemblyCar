@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 public class VehicleDriver : MonoBehaviour, IVehicleController
@@ -30,9 +30,30 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
     public float strengthMultiplier = 1f;
     public float burstSpeed = 3f;
     public bool logImpacts = true;
+    public float shatterStart = 0.35f;      // 撞擊力超過耐受力的幾成，分塊零件（Piece_*）就開始噴碎片
 
     [Header("顯示")]
     public bool showHud = true;             // NPC 的車要關掉
+
+    [Header("兩輪平衡（機車）")]
+    // 機車遊戲常用的做法：重心偷偷放到路面高度（略低）→ 停著不倒（像騎士撐腳）、過彎不會被甩倒；壓車角度由程式照速度和轉彎算。
+    // 撞太大力或倒太斜就「摔車」：扶正力關掉，車子真的倒下去，不會自己起來。
+    public float keelCells = 0.5f;          // 不倒翁：重心比路面再低幾格（停著自己站好）
+    public float rollDamping = 5f;          // 左右擺的阻尼（1/秒）
+    public float maxLeanDeg = 30f;          // 過彎最多壓多斜
+    public float leanGain = 70f;            // 往目標壓車角度轉的力道
+    float targetLean;
+    public float twoWheelSteerMul = 0.55f;  // 機車的前輪轉角（比汽車小，高速才不會一下子急轉）
+    public float crashImpactDv = 5f;        // 側面／正面撞擊造成的速度變化超過這個（m/s）就摔車
+    public float crashTiltDeg = 40f;        // 車身倒超過這個角度就摔車（壓車壓太低）
+    public bool IsTwoWheel { get; private set; }
+    public bool IsCrashed { get { return crashed; } }
+    /// <summary>機車底盤撞散了（TripMonitor：馬上判失敗、乘客甩出去）。</summary>
+    public bool ChassisBroken { get; private set; }
+    public float crumbleFraction = 0.6f;    // 分塊零件碎掉幾成，就當作整個零件撞散
+    public float LeanDeg { get; private set; }
+    bool crashed;
+    float crashGraceUntil;
 
     // ── 介面 IVehicleController ──
 
@@ -194,6 +215,9 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
         RecomputeBounds();
         Fuel = FuelMax;
         ApplyTires();
+        // 兩顆輪子、而且前後排成一直線 → 機車（要平衡）
+        IsTwoWheel = wheels.Count == 2 && wheels[0].info.cell.x == wheels[1].info.cell.x;
+        if (IsTwoWheel) maxSteerAngle *= twoWheelSteerMul;
         return true;
     }
 
@@ -527,6 +551,12 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
 
     public void ReportImpact(Collision col)
     {
+        // 機車：被撞或撞到牆（接觸面是側面／正面，不是地面）超過 crashImpactDv 就摔車
+        if (IsTwoWheel && !crashed && mainChunk != null && col.contactCount > 0 && Mathf.Abs(col.GetContact(0).normal.y) < 0.7f)
+        {
+            float dv = col.impulse.magnitude / Mathf.Max(0.01f, mainChunk.rb.mass);
+            if (dv > crashImpactDv) Crash(col.GetContact(0).point);
+        }
         var sums = new Dictionary<BlockInfo, float>();
         var points = new Dictionary<BlockInfo, Vector3>();
         for (int i = 0; i < col.contactCount; i++)
@@ -545,6 +575,8 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
             BlockInfo bi = kv.Key;
             if (bi.broken) continue;
             float limit = bi.def.strength * strengthMultiplier;
+            // 零件模型有分塊（Piece_*）：撞得夠大力，撞擊點附近的碎塊先噴掉（還沒撞散也會爛）
+            if (kv.Value > limit * shatterStart) Shatter(bi, points[bi], kv.Value / limit);
             if (logImpacts && kv.Value > limit * 0.3f)
                 Debug.Log(bi.def.displayName + " 受到衝量 " + kv.Value.ToString("0.0") + " / 耐受 " + limit.ToString("0"));
             if (kv.Value > limit && pendingSet.Add(bi))
@@ -593,6 +625,8 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
             return;
         }
 
+        Shatter(b, point, 99f);   // 整個零件撞散：分塊全部炸開
+        if (b.def.chassisId != null && IsTwoWheel) { ChassisBroken = true; crashed = true; }   // 機車底盤撞爛：整台報銷
         VehicleChunk old = b.chunk;
         if (old == null) return;
         old.blocks.Remove(b);
@@ -609,6 +643,58 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
         {
             Resplit(old);
         }
+    }
+
+    // ───────────────────────── 分塊碎裂 ─────────────────────────
+    // 零件模型裡名字是 Piece_ 開頭的子物件（Blender 分好塊，例如速克達的後照鏡、座墊、前車殼）。
+    // 撞擊力 / 耐受力 = ratio：超過 shatterStart 就把撞擊點附近的碎塊噴掉，越大力範圍越大；ratio ≥ 1（零件撞散）全部噴掉。
+    // 碎塊只是外觀，不影響重量和碰撞；過幾秒自己消失。
+    void Shatter(BlockInfo b, Vector3 point, float ratio)
+    {
+        if (b == null) return;
+        var list = new List<MeshRenderer>();
+        foreach (var r in b.GetComponentsInChildren<MeshRenderer>())
+            if (r.name.StartsWith("Piece_")) list.Add(r);
+        if (list.Count == 0) return;
+        int total;
+        if (!pieceTotal.TryGetValue(b, out total)) { total = list.Count; pieceTotal[b] = total; }   // 第一次被撞時記下原本有幾塊
+
+        float radius = cellSize * (1.5f + 5f * Mathf.Min(ratio, 1f));
+        Rigidbody body = b.chunk != null ? b.chunk.rb : null;
+        Vector3 baseVel = body != null ? body.GetPointVelocity(point) : Vector3.zero;
+        Collider[] own = GetComponentsInChildren<Collider>();
+        int left = list.Count;
+        foreach (var r in list)
+        {
+            Vector3 c = r.bounds.center;
+            if (ratio < 1f && (c - point).magnitude > radius) continue;
+            DetachPiece(r, c - point, baseVel, ratio, own);
+            left--;
+        }
+
+        // 外觀碎掉超過 crumbleFraction：這個零件真的撞散（不然輪子、乘客、籃子會黏在看不見的底盤上）
+        if (!b.broken && left <= total * (1f - crumbleFraction) && pendingSet.Add(b))
+            pending.Add(new PendingBreak { block = b, point = point });
+    }
+
+    readonly Dictionary<BlockInfo, int> pieceTotal = new Dictionary<BlockInfo, int>();
+
+    static void DetachPiece(MeshRenderer r, Vector3 away, Vector3 baseVel, float ratio, Collider[] own)
+    {
+        var go = r.gameObject;
+        go.transform.SetParent(null, true);
+        go.name = "Debris_" + go.name.Substring(6);   // 改名：不會再被當成還沒掉的碎塊
+        var col = go.AddComponent<BoxCollider>();      // 自動貼合網格大小
+        foreach (var o in own) if (o != null) Physics.IgnoreCollision(col, o);   // 不要卡在車上爆開
+        var rb = go.AddComponent<Rigidbody>();
+        rb.mass = 0.15f;
+        rb.interpolation = RigidbodyInterpolation.Interpolate;
+        rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+        Vector3 dir = away.sqrMagnitude > 1e-4f ? away.normalized : Random.onUnitSphere;
+        dir = (dir + Vector3.up * 0.6f + Random.insideUnitSphere * 0.35f).normalized;
+        rb.linearVelocity = baseVel + dir * Random.Range(1.5f, 1.5f + 2.5f * Mathf.Min(ratio, 2f));
+        rb.angularVelocity = Random.insideUnitSphere * 10f;
+        Destroy(go, 10f + Random.value * 3f);
     }
 
     // ───────────────────────── 駕駛 ─────────────────────────
@@ -679,6 +765,78 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
 
         if (useFuel && hasPower && !braking)
             Fuel = Mathf.Max(0f, Fuel - Mathf.Abs(inThrottle) * EngineCount * Time.fixedDeltaTime);
+
+        if (IsTwoWheel) Balance();
+    }
+
+    // ───────────────────────── 兩輪平衡 ─────────────────────────
+
+    void Balance()
+    {
+        if (mainChunk == null) return;
+        var rb = mainChunk.rb;
+        var t = mainChunk.transform;
+        float dt = Time.fixedDeltaTime;
+
+        if (crashed) return;   // 倒了就是倒了：扶正力不再開（城市判翻車；車廠按 T 回組裝會重新擺好）
+
+        // 重心放在路面高度：過彎的離心力和地面摩擦力在同一個高度，不會把車子往外甩倒；再往下一點點當不倒翁（停著不倒）。
+        // 只有「載貨疊高」多出來的重心高度照算 → 疊越高越晃、越容易摔。
+        mainChunk.RefreshMass();
+        Vector3 c = rb.centerOfMass;
+        float ground = WheelBottomLocalY();
+        if (baseComHeight < 0f) baseComHeight = c.y - ground;            // 第一次：空車重心離地多高
+        float extra = Mathf.Max(0f, (c.y - ground) - baseComHeight);     // 載貨墊高了多少
+        rb.centerOfMass = new Vector3(c.x, ground - keelCells * cellSize + extra, c.z);
+
+        // 左右晃的阻尼（不然會像鐘擺一直擺）
+        Vector3 fwd = t.forward;
+        float rate = Vector3.Dot(rb.angularVelocity, fwd);
+        rb.angularVelocity -= fwd * rate * Mathf.Clamp01(rollDamping * dt);
+
+        Vector3 flatFwd = Vector3.ProjectOnPlane(fwd, Vector3.up);
+        if (flatFwd.sqrMagnitude > 0.01f)
+        {
+            flatFwd.Normalize();
+            LeanDeg = -Vector3.SignedAngle(Vector3.up, Vector3.ProjectOnPlane(t.up, flatFwd), flatFwd);   // 正＝往右壓
+            // 過彎壓車：輪子是球形碰撞，車子不會自己壓，這裡補一個「往目標角度轉」的力。
+            // 目標 = atan(速度 × 轉彎角速度 / g)，往彎內；低速（撐腳）不壓。
+            float spd = Vector3.Dot(rb.linearVelocity, flatFwd);
+            float want = Mathf.Atan2(spd * rb.angularVelocity.y, 9.81f) * Mathf.Rad2Deg * Mathf.Clamp01((Mathf.Abs(spd) - 1f) / 4f);
+            targetLean = Mathf.Lerp(targetLean, Mathf.Clamp(want, -maxLeanDeg, maxLeanDeg), Mathf.Clamp01(dt * 5f));
+            float acc = -leanGain * (targetLean - LeanDeg) * Mathf.Deg2Rad;   // 繞車頭軸轉「負」的角度 = 往右倒
+            rb.AddTorque(fwd * Mathf.Clamp(acc, -30f, 30f), ForceMode.Acceleration);
+        }
+        if (Time.time > crashGraceUntil && Vector3.Angle(t.up, Vector3.up) > crashTiltDeg) Crash(t.position + t.up);
+    }
+
+    float baseComHeight = -1f;
+
+
+    // 輪子最低點（貼地的地方）在主車體座標裡的高度
+    float WheelBottomLocalY()
+    {
+        var t = mainChunk.transform;
+        float sum = 0f; int n = 0;
+        foreach (var w in wheels)
+        {
+            if (w.rb == null || w.chunk != mainChunk) continue;
+            var sc = w.col as SphereCollider;
+            float r = sc != null ? sc.radius * w.info.transform.lossyScale.x : 0f;
+            sum += t.InverseTransformPoint(w.rb.position).y - r; n++;
+        }
+        return n > 0 ? sum / n : 0f;
+    }
+
+    /// <summary>摔車：扶正力關掉，往撞擊的反方向推倒。</summary>
+    public void Crash(Vector3 hitPoint)
+    {
+        if (!IsTwoWheel || crashed || mainChunk == null) return;
+        crashed = true;
+        mainChunk.RefreshMass();   // 重心回到真正的位置 → 真的倒下去
+        var t = mainChunk.transform;
+        float side = Vector3.Dot(hitPoint - t.position, t.right) >= 0f ? 1f : -1f;   // 右邊被撞 → 往左倒
+        mainChunk.rb.AddTorque(t.forward * side * 2.5f, ForceMode.VelocityChange);
     }
 
     void OnDestroy()

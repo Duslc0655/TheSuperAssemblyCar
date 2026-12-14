@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
@@ -98,6 +98,17 @@ public class NpcDamage : MonoBehaviour
         Debris(point, -dir, paint, Mathf.Clamp(Mathf.RoundToInt(dv * 1.5f), 2, 10), 0.08f, 0.18f, dv);
     }
 
+    /// <summary>SimpleVehicle 記下撞擊點（輕擦但相對速度大時，Hit 可能沒記到）。</summary>
+    public void Note(Vector3 point, float speed)
+    {
+        if (hasLast && Time.time - lastHitTime < 0.2f) return;
+        Vector3 dir = transform.position - point; dir.y = 0f;
+        lastPoint = point; lastDir = dir.sqrMagnitude > 1e-4f ? dir.normalized : transform.right; hasLast = true;
+        lastDv = Mathf.Max(lastDv, speed);
+    }
+
+    bool TwoWheel => car != null && car.TwoWheel;
+
     /// <summary>SimpleVehicle.Wreck 呼叫：報廢的大場面。</summary>
     public void OnWreck()
     {
@@ -111,12 +122,14 @@ public class NpcDamage : MonoBehaviour
         Debris(point + Vector3.up * 0.6f, outDir + Vector3.up, new Color(0.7f, 0.9f, 1f, 1f), 12, 0.05f, 0.12f, dv);
 
         // 輪子飛出去：離撞擊點最近的 1～2 顆（兩輪車掉一顆）
-        int drop = wheels.Count >= 4 ? (dv > 8f ? 2 : 1) : (dv > 4f ? 1 : 0);
+        // 兩輪車很脆：一撞至少噴一顆輪子，大力兩顆都飛；車殼碎片多噴一些
+        int drop = wheels.Count >= 4 ? (dv > 8f ? 2 : 1) : (dv > 6f ? 2 : 1);
+        if (TwoWheel) Debris(point, outDir + Vector3.up, paint, 14, 0.08f, 0.22f, Mathf.Max(dv, 4f));
         wheels.Sort((a, b) => (a.position - point).sqrMagnitude.CompareTo((b.position - point).sqrMagnitude));
         for (int i = 0; i < drop && i < wheels.Count; i++) DetachWheel(wheels[i], outDir, dv);
 
         // 騎士被甩下車
-        if (rider != null) Throw(rider, outDir, dv);
+        if (rider != null) Throw(rider, outDir, Mathf.Max(dv, TwoWheel ? 5f : 0f));
 
         // 冒煙、起火
         Smoke(dv > 9f);
@@ -220,10 +233,14 @@ public class NpcDamage : MonoBehaviour
         Vector3 vel = rb != null ? rb.linearVelocity : Vector3.zero;
         t.SetParent(null, true);
         var col = t.gameObject.AddComponent<CapsuleCollider>();
+        var self = GetComponent<Collider>();
+        if (self != null) Physics.IgnoreCollision(col, self);   // 騎士不要卡在自己的車上
         var body = t.gameObject.AddComponent<Rigidbody>();
         body.mass = 60f;
-        body.linearVelocity = vel * 0.9f + (outDir.normalized + Vector3.up * 1.2f).normalized * Random.Range(2.5f, 2.5f + dv * 0.4f);
-        body.angularVelocity = Random.insideUnitSphere * 6f;
+        body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+        // 慣性往前飛＋被撞的方向＋往上拋（摔車那種翻滾）
+        body.linearVelocity = vel * 1.05f + transform.forward * 1.5f + (outDir.normalized + Vector3.up * 1.6f).normalized * Random.Range(3f, 3f + dv * 0.45f);
+        body.angularVelocity = transform.right * Random.Range(6f, 10f) + Random.insideUnitSphere * 4f;
         Destroy(t.gameObject, DebrisLife + 6f);
     }
 

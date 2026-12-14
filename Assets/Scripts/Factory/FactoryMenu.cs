@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.InputSystem;
@@ -77,6 +77,9 @@ public class FactoryMenu : MonoBehaviour
             {
                 var o = OrderBook.Current;
                 if (!SizeLimitFrame.InBounds(cell, VehicleClasses.Limit(o.vehicleClass))) return "紅框外不能放零件";
+                var ch = builder.CurrentChassis;
+                if (def != null && def.type != PartType.Chassis && !def.IsWheel && ch != null && !ch.InCargoZone(cell))
+                    return ch.name + "只能把東西放在綠框的載貨區（後貨架、前籃、兩側）";
                 if (def != null && def.type == PartType.Body && o.maxBody > 0 && CountBodies() >= o.maxBody)
                     return "主體已達訂單上限（" + o.maxBody + " 格）";
                 if (def != null && def.load > 0f && o.maxBody > 0)
@@ -442,6 +445,8 @@ public class FactoryMenu : MonoBehaviour
     void StartAssembly()
     {
         if (viewing == null || !PlayerProgress.IsAvailable(viewing)) return;
+        // 接新的委託：格子清空重蓋（「繼續組裝」同一張委託才保留原本的車）
+        if (TestDriveSession.CommissionId != viewing.id && builder != null) builder.ResetCar();
         TestDriveSession.CommissionId = viewing.id;
         OrderBook.Current = viewing.Order;
         SetMode(Mode.Assembly);

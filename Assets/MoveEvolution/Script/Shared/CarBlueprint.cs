@@ -22,7 +22,7 @@ public class BlueprintBlock
 
     public static BlueprintBlock From(Vector3Int cell, PartDef def, Quaternion rot)
     {
-        var b = new BlueprintBlock { x = cell.x, y = cell.y, z = cell.z, part = def.type.ToString() };
+        var b = new BlueprintBlock { x = cell.x, y = cell.y, z = cell.z, part = def.PartKey };
         if (def.rotatable) b.SetRotation(rot);
         return b;
     }
@@ -148,6 +148,10 @@ public static class CarLibrary
 
     public static PartDef FindPart(string typeName)
     {
+        var ch = ChassisCatalog.FindPart(typeName);   // 底盤：Chassis_Sedan……
+        if (ch != null) return ch;
+        var tr = TireCatalog.FindPart(typeName);      // 輪胎：Tire_Slick……
+        if (tr != null) return tr;
         foreach (var d in PartCatalog.All)
             if (d.type.ToString() == typeName) return d;
         return null;

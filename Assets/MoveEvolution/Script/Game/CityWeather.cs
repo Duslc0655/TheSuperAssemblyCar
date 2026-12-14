@@ -183,12 +183,18 @@ public class CityWeather : MonoBehaviour
         DynamicGI.UpdateEnvironment();
     }
 
+    /// <summary>現在城市在下雨（輪胎用濕地抓地力）。</summary>
+    public static bool Wet;
+
+    void OnDestroy() { Wet = false; }
+
     void BuildParticles()
     {
         var holder = new GameObject("WeatherFx").transform;
         holder.SetParent(transform, false);
         follow = holder;
 
+        Wet = p.rainRate > 0f;
         if (p.rainRate > 0f)
         {
             rain = LevelFx.Rain(holder);

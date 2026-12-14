@@ -17,8 +17,13 @@ using UnityEngine.UI;
 /// </summary>
 public class AssemblyHud : MonoBehaviour
 {
-    enum Tab { Body, Wheel, Parts, Equip, Look }
-    static readonly string[] TabNames = { "車體", "輪胎", "配件", "配備", "外觀" };
+    enum Tab { Body, Wheel, Parts, Equip }
+    static readonly string[] TabNames = { "車體", "輪胎", "配件", "配備" };
+
+    // 車體分頁裡再分三塊：基底（底盤）、主體（方塊主體、薄板）、外觀（車漆、貼紙）
+    enum BodySub { Base, Body, Look }
+    static readonly string[] BodySubNames = { "基底", "主體", "外觀" };
+    BodySub bodySub = BodySub.Base;
 
     // 顏色
     static readonly Color Panel = new Color(0.08f, 0.08f, 0.09f, 0.86f);
@@ -64,6 +69,7 @@ public class AssemblyHud : MonoBehaviour
     // 下方
     Button[] tabBtns;
     RectTransform tileArea;
+    RectTransform area;   // 這次格子要畫在哪（車體分頁時是右邊那一塊，左邊放「基底／主體／外觀」）
     Text tipText;
     Text driveText;
     Tab tab = Tab.Body;
@@ -79,6 +85,8 @@ public class AssemblyHud : MonoBehaviour
         public int part = -1;          // 零件編號（PartCatalog.All）；外觀格子是 -1
         public int paint = -1, sticker = -1;
         public int eqBig = -1, eqSmall = -1;   // 配備分頁：大的（等級）、小的（勾選）
+        public string chassis;                 // 底盤清單：底盤代號
+        public string tire;                    // 輪胎分頁：輪胎代號
         public Text level;                     // 配備等級的字
         public Button btn;
         public GameObject lockObj;
@@ -423,8 +431,6 @@ public class AssemblyHud : MonoBehaviour
             case PartType.BodyHalf:
             case PartType.BodyBeam:
             case PartType.BodySmall:
-            case PartType.Engine:
-            case PartType.Ballast:
                 return Tab.Body;
             case PartType.Wheel:
             case PartType.BigWheel:
@@ -448,11 +454,19 @@ public class AssemblyHud : MonoBehaviour
     {
         builtTab = tab;
         for (int i = tileArea.childCount - 1; i >= 0; i--) Destroy(tileArea.GetChild(i).gameObject);
+        area = tileArea;
         tiles.Clear();
         hoverTip = null;
 
-        if (tab == Tab.Look) { BuildLook(); RefreshTiles(); return; }
         if (tab == Tab.Equip) { BuildEquip(); RefreshTiles(); return; }
+        if (tab == Tab.Body)
+        {
+            BuildBodySubTabs();
+            if (bodySub == BodySub.Base) { BuildChassis(); RefreshTiles(); return; }
+            if (bodySub == BodySub.Look) { BuildLook(); RefreshTiles(); return; }
+            // 主體：下面照一般零件格子畫（方塊主體、薄板）
+        }
+        if (tab == Tab.Wheel) { BuildTires(); RefreshTiles(); return; }
 
         const float w = 150f, h = 174f, gap = 14f;
         int n = 0;
@@ -469,7 +483,7 @@ public class AssemblyHud : MonoBehaviour
     TileView PartTile(int index, PartDef d, Vector2 pos, Vector2 size)
     {
         var tv = new TileView { part = index };
-        var b = UiKit.Button(tileArea, "Part_" + d.type, "", 18, TileCol);
+        var b = UiKit.Button(area, "Part_" + d.type, "", 18, TileCol);
         var r = (RectTransform)b.transform;
         UiKit.Anchor(r, Vector2.zero, Vector2.zero, pos, size);
         tv.btn = b;
@@ -587,13 +601,13 @@ public class AssemblyHud : MonoBehaviour
 
     void BuildLook()
     {
-        var l1 = UiKit.Label(tileArea, "PaintLabel", "車漆", 22, FontStyle.Bold, Dim, TextAnchor.MiddleLeft);
+        var l1 = UiKit.Label(area, "PaintLabel", "車漆", 22, FontStyle.Bold, Dim, TextAnchor.MiddleLeft);
         UiKit.Anchor(l1.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(18f, -14f), new Vector2(80f, 76f));
         for (int i = 0; i < CarDecor.Paints.Length; i++)
         {
             int k = i;
             var tv = new TileView { paint = i };
-            var b = UiKit.Button(tileArea, "Paint" + i, i == 0 ? "原色" : "", 16, CarDecor.Paints[i]);
+            var b = UiKit.Button(area, "Paint" + i, i == 0 ? "原色" : "", 16, CarDecor.Paints[i]);
             UiKit.Anchor((RectTransform)b.transform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(100f + i * 86f, -14f), new Vector2(76f, 76f));
             var lb = b.GetComponentInChildren<Text>(); lb.color = new Color(0.15f, 0.15f, 0.15f);
             b.onClick.AddListener(() => { builder.SetLook(k, builder.sticker); RefreshTiles(); });
@@ -604,13 +618,13 @@ public class AssemblyHud : MonoBehaviour
             tiles.Add(tv);
         }
 
-        var l2 = UiKit.Label(tileArea, "StickerLabel", "貼紙", 22, FontStyle.Bold, Dim, TextAnchor.MiddleLeft);
+        var l2 = UiKit.Label(area, "StickerLabel", "貼紙", 22, FontStyle.Bold, Dim, TextAnchor.MiddleLeft);
         UiKit.Anchor(l2.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(18f, -104f), new Vector2(80f, 76f));
         for (int i = 0; i < CarDecor.Stickers.Length; i++)
         {
             int k = i;
             var tv = new TileView { sticker = i };
-            var b = UiKit.Button(tileArea, "Sticker" + i, i == 0 ? "不貼" : "", 18, TileCol);
+            var b = UiKit.Button(area, "Sticker" + i, i == 0 ? "不貼" : "", 18, TileCol);
             UiKit.Anchor((RectTransform)b.transform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(100f + i * 86f, -104f), new Vector2(76f, 76f));
             if (i > 0) IconKit.Add(b.transform, CarDecor.Stickers[i], CarDecor.StickerColors[i], new Vector2(0.5f, 0.5f), Vector2.zero, 56f);
             b.onClick.AddListener(() => { builder.SetLook(builder.paint, k); RefreshTiles(); });
@@ -632,19 +646,19 @@ public class AssemblyHud : MonoBehaviour
             int k = i;
             float y = -12f - i * 62f;
             var tv = new TileView { eqBig = i };
-            var name = UiKit.Label(tileArea, "EqName" + i, EquipmentCatalog.BigNames[i], 24, FontStyle.Bold, Color.white, TextAnchor.MiddleLeft);
+            var name = UiKit.Label(area, "EqName" + i, EquipmentCatalog.BigNames[i], 24, FontStyle.Bold, Color.white, TextAnchor.MiddleLeft);
             UiKit.Anchor(name.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(18f, y), new Vector2(80f, 54f));
             Hover(name.gameObject, EquipmentCatalog.BigNames[i] + "：" + EquipmentCatalog.BigDesc[i] + "（每級負荷 " + EquipmentCatalog.BigLoad[i].ToString("0.#") + "）");
             name.raycastTarget = true;
-            var minus = UiKit.Button(tileArea, "EqMinus" + i, "－", 28, TileCol);
+            var minus = UiKit.Button(area, "EqMinus" + i, "－", 28, TileCol);
             UiKit.Anchor((RectTransform)minus.transform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(100f, y), new Vector2(54f, 54f));
             minus.onClick.AddListener(() => ChangeBig(k, -1));
-            tv.level = UiKit.Label(tileArea, "EqLv" + i, "", 24, FontStyle.Bold, Color.white);
+            tv.level = UiKit.Label(area, "EqLv" + i, "", 24, FontStyle.Bold, Color.white);
             UiKit.Anchor(tv.level.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(158f, y), new Vector2(120f, 54f));
-            var plus = UiKit.Button(tileArea, "EqPlus" + i, "＋", 28, TileCol);
+            var plus = UiKit.Button(area, "EqPlus" + i, "＋", 28, TileCol);
             UiKit.Anchor((RectTransform)plus.transform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(282f, y), new Vector2(54f, 54f));
             plus.onClick.AddListener(() => ChangeBig(k, +1));
-            tv.badge = UiKit.Label(tileArea, "EqLoad" + i, "", 19, FontStyle.Normal, Dim, TextAnchor.MiddleLeft);
+            tv.badge = UiKit.Label(area, "EqLoad" + i, "", 19, FontStyle.Normal, Dim, TextAnchor.MiddleLeft);
             UiKit.Anchor(tv.badge.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(346f, y), new Vector2(110f, 54f));
             tv.btn = plus;
             tiles.Add(tv);
@@ -656,7 +670,7 @@ public class AssemblyHud : MonoBehaviour
             int k = i;
             int col = i % 4, row = i / 4;
             var tv = new TileView { eqSmall = i };
-            var b = UiKit.Button(tileArea, "EqSmall" + i, EquipmentCatalog.SmallNames[i], 22, TileCol);
+            var b = UiKit.Button(area, "EqSmall" + i, EquipmentCatalog.SmallNames[i], 22, TileCol);
             var r = (RectTransform)b.transform;
             UiKit.Anchor(r, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x0 + col * (w + gap), -12f - row * (h + gap)), new Vector2(w, h));
             b.onClick.AddListener(() => ToggleSmall(k));
@@ -671,6 +685,125 @@ public class AssemblyHud : MonoBehaviour
             tv.sel = SelFrame(r);
             tiles.Add(tv);
         }
+    }
+
+    // ───────── 車體分頁左邊：基底／主體／外觀 ─────────
+
+    void BuildBodySubTabs()
+    {
+        for (int i = 0; i < BodySubNames.Length; i++)
+        {
+            int k = i;
+            var b = UiKit.Button(tileArea, "BodySub" + i, BodySubNames[i], 24, (int)bodySub == i ? TabOn : TabOff);
+            UiKit.Anchor((RectTransform)b.transform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(14f, -14f - i * 60f), new Vector2(86f, 54f));
+            b.onClick.AddListener(() => { bodySub = (BodySub)k; BuildTiles(); });
+        }
+        // 右邊這一塊才是格子
+        var r = UiKit.NewUI("BodySubArea", tileArea);
+        r.anchorMin = Vector2.zero; r.anchorMax = Vector2.one;
+        r.offsetMin = new Vector2(104f, 0f); r.offsetMax = Vector2.zero;
+        area = r;
+    }
+
+    // ───────── 基底（底盤清單）─────────
+    // 四輪：轎車、掀背車、旅行車、雙門跑車、敞篷車、皮卡車、麵包車、多功能越野車、高爾夫球車
+
+    void BuildChassis()
+    {
+        const float h = 174f, gap = 10f, w = 132f;
+        float x = 14f;
+
+        foreach (var cat in ChassisCatalog.Categories)
+        {
+            var label = UiKit.Label(area, "Cat_" + cat, cat, 22, FontStyle.Bold, Warn);
+            UiKit.Anchor(label.rectTransform, Vector2.zero, Vector2.zero, new Vector2(x, 14f), new Vector2(34f, h));
+            label.horizontalOverflow = HorizontalWrapMode.Wrap;
+            x += 34f + 4f;
+            foreach (var c in ChassisCatalog.InCategory(cat))
+            {
+                tiles.Add(ChassisTile(c, new Vector2(x, 14f), new Vector2(w, h)));
+                x += w + gap;
+            }
+        }
+    }
+
+    // ───────── 輪胎（10 種，點了四顆輪子一起換）─────────
+
+    void BuildTires()
+    {
+        const float h = 174f, gap = 10f, w = 132f;
+        float x = 14f;
+        foreach (var t in TireCatalog.All)
+        {
+            tiles.Add(TireTile(t, new Vector2(x, 14f), new Vector2(w, h)));
+            x += w + gap;
+        }
+    }
+
+    TileView TireTile(TireDef t, Vector2 pos, Vector2 size)
+    {
+        var tv = new TileView { tire = t.id };
+        var b = UiKit.Button(area, "Tire_" + t.id, "", 18, TileCol);
+        var r = (RectTransform)b.transform;
+        UiKit.Anchor(r, Vector2.zero, Vector2.zero, pos, size);
+        tv.btn = b;
+        tv.frame = b.GetComponent<Image>();
+        b.onClick.AddListener(() =>
+        {
+            if (!builder.SetTires(t)) Flash("車上還沒有輪子：先在「車體 → 主體」選一個底盤");
+            RefreshTiles(); RefreshLoad();
+        });
+        string grip = "抓地 乾 " + t.grip.ToString("0.0#") + "／雨 " + t.wetGrip.ToString("0.0#");
+        string spd = t.speedMul != 1f ? "　極速 ×" + t.speedMul.ToString("0.0#") : "";
+        string str = t.strafe ? "　方向鍵＝橫移" : (t.steerMul != 1f ? "　轉向 ×" + t.steerMul.ToString("0.0#") : "");
+        Hover(b.gameObject, t.name + "：" + t.description + "\n" + t.effect + "\n" + grip + spd + str + "　負荷 " + (t.load * 4f).ToString("0.#") + "（四顆）");
+
+        var icon = t.Icon;
+        if (icon != null)
+        {
+            var img = UiKit.NewUI("Icon", r).gameObject.AddComponent<Image>();
+            img.sprite = icon;
+            img.preserveAspect = true;
+            img.raycastTarget = false;
+            UiKit.Anchor(img.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -10f), new Vector2(size.x - 24f, size.x - 24f));
+        }
+        var name = UiKit.Label(r, "Name", t.name, t.name.Length > 4 ? 17 : 20, FontStyle.Bold, Color.white);
+        UiKit.Anchor(name.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 6f), new Vector2(size.x, 30f));
+        tv.sel = SelFrame(r);
+        return tv;
+    }
+
+    TileView ChassisTile(ChassisDef c, Vector2 pos, Vector2 size)
+    {
+        var tv = new TileView { chassis = c.id };
+        var b = UiKit.Button(area, "Chassis_" + c.id, "", 18, TileCol);
+        var r = (RectTransform)b.transform;
+        UiKit.Anchor(r, Vector2.zero, Vector2.zero, pos, size);
+        tv.btn = b;
+        tv.frame = b.GetComponent<Image>();
+        b.onClick.AddListener(() => { builder.PlaceChassis(c); RefreshTiles(); RefreshLoad(); });
+        Hover(b.gameObject, c.name + "（" + c.drive + "，" + c.TotalWidth + "×" + c.length + " 格）：" + c.description +
+              "\n速度 " + c.speed.ToString("0.#") + "　靈活 " + c.agility.ToString("0.#") + "　穩定 " + c.stability.ToString("0.#") +
+              "　舒適 " + c.comfort.ToString("0.#") + "　負荷上限 +" + c.loadCapacity.ToString("0.#"));
+
+        var icon = c.Icon;
+        if (icon != null)
+        {
+            var img = UiKit.NewUI("Icon", r).gameObject.AddComponent<Image>();
+            img.sprite = icon;
+            img.preserveAspect = true;
+            img.raycastTarget = false;
+            UiKit.Anchor(img.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -8f), new Vector2(size.x - 8f, size.x - 8f));
+        }
+        var name = UiKit.Label(r, "Name", c.name, c.name.Length > 4 ? 17 : 21, FontStyle.Bold, Color.white);
+        UiKit.Anchor(name.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 6f), new Vector2(size.x, 30f));
+        var bd = UiKit.Panel(r, "Badge", new Color(0f, 0f, 0f, 0.55f));
+        bd.raycastTarget = false;
+        UiKit.Anchor(bd.rectTransform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-4f, -4f), new Vector2(46f, 26f));
+        var dt = UiKit.Label(bd.rectTransform, "Drive", c.drive, 15, FontStyle.Bold, Color.white);
+        UiKit.Stretch(dt.rectTransform);
+        tv.sel = SelFrame(r);
+        return tv;
     }
 
     // 換配備前先看負荷夠不夠（跟放零件一樣：超過就不給裝）
@@ -744,7 +877,12 @@ public class AssemblyHud : MonoBehaviour
         int sel = builder.SelectedIndex;
         if (sel != lastSelected)
         {
-            if (lastSelected >= 0 && tab != Tab.Look && tab != Tab.Equip) { var t = TabOf(PartCatalog.All[sel].type); if (t != tab) SetTab(t); }
+            if (lastSelected >= 0 && tab != Tab.Equip)
+            {
+                var t = TabOf(PartCatalog.All[sel].type);
+                if (t != tab) SetTab(t);
+                if (t == Tab.Body && bodySub != BodySub.Body) { bodySub = BodySub.Body; BuildTiles(); }
+            }
             lastSelected = sel;
             RefreshTiles();
         }
@@ -824,6 +962,18 @@ public class AssemblyHud : MonoBehaviour
                 bool unlocked = PlayerProgress.IsUnlocked(d);
                 if (tv.lockObj.activeSelf == unlocked) tv.lockObj.SetActive(!unlocked);
                 sel = builder.SelectedIndex == tv.part;
+                UiKit.SetButtonColor(tv.btn, sel ? TileSel : TileCol);
+            }
+            else if (tv.tire != null)
+            {
+                var cur = builder.ShownTire;
+                sel = cur != null && cur.id == tv.tire;
+                UiKit.SetButtonColor(tv.btn, sel ? TileSel : TileCol);
+            }
+            else if (tv.chassis != null)
+            {
+                var cur = builder.CurrentChassis;
+                sel = cur != null && cur.id == tv.chassis;
                 UiKit.SetButtonColor(tv.btn, sel ? TileSel : TileCol);
             }
             else if (tv.eqBig >= 0)

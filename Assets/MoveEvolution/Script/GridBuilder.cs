@@ -147,6 +147,9 @@ public class GridBuilder : MonoBehaviour
             PartDef def = CarLibrary.FindPart(b.part);
             if (def != null) PlaceBlock(new Vector3Int(b.x, b.y, b.z), def, b.Rotation);
         }
+        // 藍圖裡的輪胎跟底盤預設的不一樣 → 當成玩家選過的（換底盤時沿用）
+        var ch = CurrentChassis; var tr = ShownTire;
+        tirePicked = tr != null && (ch == null || tr.id != ch.defaultTire);
     }
 
     // 被關掉時（例如車廠選單切到別的功能）把預覽方塊藏起來
@@ -414,6 +417,96 @@ public class GridBuilder : MonoBehaviour
         foreach (var c in PartDef.Cells(cell, b.GetComponent<BlockInfo>().size)) occ.Remove(c);
         Destroy(b);
         RefreshDecor();
+    }
+
+    /// <summary>現在格子上的底盤（沒有回傳 null）。</summary>
+    public ChassisDef CurrentChassis
+    {
+        get
+        {
+            foreach (var kv in blocks)
+            {
+                var bi = kv.Value != null ? kv.Value.GetComponent<BlockInfo>() : null;
+                if (bi != null && bi.def != null && bi.def.chassisId != null) return ChassisCatalog.Find(bi.def.chassisId);
+            }
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 換底盤：拿掉舊底盤和所有輪子、跟新底盤／輪子位置重疊的零件，再放新底盤和四個輪子。
+    /// 車身（主體、薄板……）只要沒擋到就留著，換底盤不用整台重蓋。
+    /// </summary>
+    public void PlaceChassis(ChassisDef c)
+    {
+        if (c == null || testDriving) return;
+        var old = new List<Vector3Int>();
+        foreach (var kv in blocks)
+        {
+            var d = kv.Value.GetComponent<BlockInfo>().def;
+            if (d.type == PartType.Chassis || d.IsWheel) old.Add(kv.Key);
+        }
+        var keepTire = CurrentTire;   // 換過輪胎就沿用，沒換過用底盤預設的
+        foreach (var a in old) RemoveBlock(a);
+
+        var spots = new List<KeyValuePair<Vector3Int, PartDef>> { new KeyValuePair<Vector3Int, PartDef>(c.Anchor, c.Part) };
+        var tire = keepTire ?? TireCatalog.Find(c.defaultTire) ?? TireCatalog.Find(TireCatalog.Default);
+        var wd = tire.Part;
+        foreach (var w in c.WheelAnchors()) spots.Add(new KeyValuePair<Vector3Int, PartDef>(w, wd));
+        foreach (var sp in spots)
+            foreach (var cell in PartDef.Cells(sp.Key, sp.Value.Footprint))
+            {
+                GameObject g;
+                if (occ.TryGetValue(cell, out g) && g != null) RemoveBlock(cells[g]);
+            }
+        foreach (var sp in spots) PlaceBlock(sp.Key, sp.Value, Quaternion.identity);
+        hint = c.name + "底盤（" + c.drive + "）：從上面開始蓋車身";
+    }
+
+    bool tirePicked;   // 玩家自己選過輪胎（換底盤時沿用）
+
+    /// <summary>現在車上的輪胎（玩家沒選過、或沒有輪子 → null）。</summary>
+    public TireDef CurrentTire
+    {
+        get
+        {
+            if (!tirePicked) return null;
+            foreach (var kv in blocks)
+            {
+                var bi = kv.Value != null ? kv.Value.GetComponent<BlockInfo>() : null;
+                if (bi != null && bi.def != null && bi.def.IsWheel) return TireCatalog.Of(bi.def);
+            }
+            return null;
+        }
+    }
+
+    /// <summary>車上第一顆輪子的輪胎種類（顯示用，沒輪子 → null）。</summary>
+    public TireDef ShownTire
+    {
+        get
+        {
+            foreach (var kv in blocks)
+            {
+                var bi = kv.Value != null ? kv.Value.GetComponent<BlockInfo>() : null;
+                if (bi != null && bi.def != null && bi.def.IsWheel) return TireCatalog.Of(bi.def);
+            }
+            return null;
+        }
+    }
+
+    /// <summary>換輪胎：車上所有輪子一起換成這一種（位置不變）。</summary>
+    public bool SetTires(TireDef t)
+    {
+        if (t == null || testDriving) return false;
+        var wheels = new List<Vector3Int>();
+        foreach (var kv in blocks)
+            if (kv.Value.GetComponent<BlockInfo>().def.IsWheel) wheels.Add(kv.Key);
+        if (wheels.Count == 0) { hint = "車上還沒有輪子：先在「車體 → 主體」選一個底盤"; return false; }
+        foreach (var a in wheels) RemoveBlock(a);
+        foreach (var a in wheels) PlaceBlock(a, t.Part, Quaternion.identity);
+        tirePicked = true;
+        hint = "換成" + t.name + "：" + t.effect;
+        return true;
     }
 
     Vector3Int WorldToCell(Vector3 p) { return new Vector3Int(Mathf.FloorToInt(p.x / cellSize), Mathf.FloorToInt(p.y / cellSize), Mathf.FloorToInt(p.z / cellSize)); }

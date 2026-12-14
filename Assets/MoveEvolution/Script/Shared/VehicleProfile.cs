@@ -101,7 +101,7 @@ public struct VehicleProfile
             var d = kv.def;
             float y = kv.Center.y - ground;    // 零件中心離地
             mSum += d.mass; ySum += d.mass * y;
-            if (d.type == PartType.Engine) p.engines++;
+            if (d.type == PartType.Engine || d.chassisEngine) p.engines++;
             p.suspension += d.suspension;
             if (!d.IsWheel)
             {

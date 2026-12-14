@@ -106,6 +106,7 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
         public Rigidbody knuckle;       // 看不見的轉向節（只有轉向輪有）
         public VehicleChunk chunk;
         public bool steered;
+        public TireDef tire;            // 輪胎種類（摩擦力、雨天）
     }
 
     struct PendingBreak
@@ -192,7 +193,41 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
         RecountDrive();
         RecomputeBounds();
         Fuel = FuelMax;
+        ApplyTires();
         return true;
+    }
+
+    // ───────────────────────── 輪胎（TireCatalog）─────────────────────────
+    // 四顆輪胎平均：極速、扭力、轉向；每顆輪胎自己的摩擦力（下雨用濕地值）；全部是麥克納姆輪 → 橫移
+    float tireTorqueMul = 1f;
+    bool tireStrafe;
+    bool tiresWet;
+
+    void ApplyTires()
+    {
+        if (wheels.Count == 0) return;
+        float sp = 0f, tq = 0f, st = 0f; int n = 0, strafeN = 0;
+        foreach (var w in wheels)
+        {
+            var t = w.tire ?? TireCatalog.Find(TireCatalog.Default);
+            sp += t.speedMul; tq += t.torqueMul; st += t.steerMul; n++;
+            if (t.strafe) strafeN++;
+        }
+        topSpeed *= sp / n;
+        tireTorqueMul = tq / n;
+        maxSteerAngle *= st / n;
+        tireStrafe = strafeN == n;
+        tiresWet = CityWeather.Wet;
+        SetTireMaterials();
+    }
+
+    void SetTireMaterials()
+    {
+        foreach (var w in wheels)
+        {
+            var t = w.tire ?? TireCatalog.Find(TireCatalog.Default);
+            if (w.col != null) w.col.sharedMaterial = t.Material(tiresWet);
+        }
     }
 
     Wheel MakeWheel(BlockInfo info, bool steered)
@@ -219,7 +254,7 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
         vc.driver = this;
         vc.rb = rb;
 
-        return new Wheel { info = info, rb = rb, col = sphere, steered = steered };
+        return new Wheel { info = info, rb = rb, col = sphere, steered = steered, tire = TireCatalog.Of(info.def) };
     }
 
     // ───────────────────────── 結構 ─────────────────────────
@@ -470,7 +505,7 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
         if (mainChunk != null)
         {
             foreach (var b in mainChunk.blocks)
-                if (b.def.type == PartType.Engine) EngineCount++;
+                if (b.def.type == PartType.Engine || b.def.chassisEngine) EngineCount++;   // 底盤自帶引擎
         }
         FuelMax = useFuel ? fuelBase : 1f;
         Fuel = useFuel ? Mathf.Min(Fuel, FuelMax) : FuelMax;
@@ -584,7 +619,10 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
 
         int driveWheels = CountDriveWheels();
         bool hasPower = Fuel > 0f && EngineCount > 0 && driveWheels > 0;
-        float torquePerWheel = hasPower ? EngineCount * enginePower / driveWheels : 0f;
+        float torquePerWheel = hasPower ? EngineCount * enginePower * tireTorqueMul / driveWheels : 0f;
+
+        // 下雨了：輪胎換成濕地摩擦力
+        if (CityWeather.Wet != tiresWet) { tiresWet = CityWeather.Wet; SetTireMaterials(); }
 
         bool braking = inBrake > 0.05f || inHandbrake;
         float thr = braking ? 0f : inThrottle;   // 煞車優先於油門
@@ -595,6 +633,14 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
         float steerAngle = inSteer * maxSteerAngle
                          * Mathf.Lerp(1f, highSpeedSteerFactor, Mathf.Clamp01(speed / topMs))
                          * steerSign;
+
+        // 麥克納姆輪：方向鍵直接左右橫移（車頭不轉）
+        if (tireStrafe && mainChunk != null && Mathf.Abs(inSteer) > 0.01f)
+        {
+            var body = mainChunk.rb;
+            body.AddForce(body.transform.right * inSteer * steerSign * 7f, ForceMode.Acceleration);
+            steerAngle = 0f;
+        }
 
         foreach (var w in wheels)
         {

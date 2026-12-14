@@ -4,7 +4,7 @@ using UnityEngine;
 // 零件類別。存檔（JSON 藍圖）用的是這裡的英文名字，改名會讓舊藍圖讀不到該零件。
 // 新零件一律加在最後面。
 // BodyBeam、BodySmall、Suspension、Steering、RainCover、CargoNet、Ballast 目前沒用（保留名字，舊藍圖讀到會略過；操縱、懸吊、固定改成「配備」）
-public enum PartType { Body, Interior, Wheel, Suspension, Steering, Engine, Special, CargoBox, RainCover, CargoNet, Ballast, BigWheel, BodyHalf, BodyBeam, BodySmall }
+public enum PartType { Body, Interior, Wheel, Suspension, Steering, Engine, Special, CargoBox, RainCover, CargoNet, Ballast, BigWheel, BodyHalf, BodyBeam, BodySmall, Chassis }
 
 [System.Serializable]
 public class PartDef
@@ -44,6 +44,17 @@ public class PartDef
     [Header("佔幾格（半格網格：車廠 1 格 = 0.5 m）")]
     public Vector3Int footprint;   // 0 = 1×1×1。主體、輪胎 2×2×2；薄板 2×1×2（薄的那軸可以轉）
     public bool rotatable;         // Q／E 換方向（薄板：平放、前後立、左右立）
+
+    [Header("底盤（ChassisCatalog 產生）")]
+    public bool chassisEngine;     // 底盤自帶引擎和傳動：算一顆引擎
+    public string chassisId;       // 底盤代號（Sedan、SUV……）
+    public string tireId;          // 輪胎種類（TireCatalog：AllSeason、Slick……）
+    public string modelName;       // 模型在 Resources 裡的路徑（沒填就用 PartModels/零件英文名）
+
+    /// <summary>存在藍圖裡的名字：一般零件是 PartType 名稱，底盤是 Chassis_代號。</summary>
+    public string PartKey => chassisId != null ? ChassisCatalog.Prefix + chassisId
+                           : tireId != null ? TireCatalog.Prefix + tireId
+                           : type.ToString();
 
     public bool IsWheel => type == PartType.Wheel || type == PartType.BigWheel;
     public bool IsBodyPiece => type == PartType.BodyHalf || type == PartType.BodyBeam || type == PartType.BodySmall;

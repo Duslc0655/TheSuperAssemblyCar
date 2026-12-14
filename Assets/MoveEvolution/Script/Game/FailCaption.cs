@@ -25,6 +25,9 @@ public class FailCaption : MonoBehaviour
 
     float speedKmh, peakG;
     float shownAt = -1f;
+    const float HoldTime = 3f;    // 字卡停留幾秒
+    const float FadeTime = 0.5f;  // 然後幾秒淡出
+    bool faded;                   // 淡出完了：之後收起診斷也不會再出現
     bool visible = true;
 
     /// <summary>失敗那一刻呼叫（運鏡開始前）：記下誰被甩出去、從哪裡飛出去。</summary>
@@ -66,7 +69,7 @@ public class FailCaption : MonoBehaviour
     public void SetVisible(bool v)
     {
         visible = v;
-        if (card != null) card.gameObject.SetActive(v);
+        if (card != null) card.gameObject.SetActive(v && !faded);
     }
 
     void Update()
@@ -82,7 +85,16 @@ public class FailCaption : MonoBehaviour
         float t = (Time.unscaledTime - shownAt) / 0.35f;
         float s = t >= 1f ? 1f : Mathf.LerpUnclamped(1.8f, 1f, BackOut(Mathf.Clamp01(t)));
         card.localScale = Vector3.one * s;
-        group.alpha = Mathf.Clamp01(t * 3f);
+        // 出現 3 秒後，0.5 秒淡出，然後整張收起來
+        float age = Time.unscaledTime - shownAt;
+        float fadeOut = age <= HoldTime ? 1f : 1f - (age - HoldTime) / FadeTime;
+        group.alpha = Mathf.Min(Mathf.Clamp01(t * 3f), Mathf.Clamp01(fadeOut));
+        if (fadeOut <= 0f)
+        {
+            faded = true;
+            card.gameObject.SetActive(false);
+            return;
+        }
 
         // 飛行距離：字卡出現後繼續往上數（前 4 秒）
         if (flyer != null && Time.unscaledTime - shownAt < 4f) RefreshTitle();

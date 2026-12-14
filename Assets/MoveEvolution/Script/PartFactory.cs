@@ -17,9 +17,20 @@ public static class PartFactory
     static readonly Dictionary<PartType, GameObject> cache = new Dictionary<PartType, GameObject>();
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-    static void ResetCache() { cache.Clear(); }
+    static void ResetCache() { cache.Clear(); named.Clear(); }
 
     /// <summary>這種零件有沒有美術模型（沒有回傳 null）。</summary>
+    /// <summary>零件的模型：有指定路徑（底盤）就用那個，不然用 PartModels/零件英文名。</summary>
+    public static GameObject FindModel(PartDef def)
+    {
+        if (def == null) return null;
+        if (string.IsNullOrEmpty(def.modelName)) return FindModel(def.type);
+        GameObject m;
+        if (!named.TryGetValue(def.modelName, out m)) { m = Resources.Load<GameObject>(def.modelName); named[def.modelName] = m; }
+        return m;
+    }
+    static readonly Dictionary<string, GameObject> named = new Dictionary<string, GameObject>();
+
     public static GameObject FindModel(PartType t)
     {
         GameObject m;
@@ -62,7 +73,7 @@ public static class PartFactory
         // 座椅（1×2×1）、引擎（2×1×2）這種不是正方體的：模型直接照實際格數做（1 單位 = 1 格），只乘格子大小
         bool cubic = size.x == size.y && size.y == size.z;
         float vis = cubic ? cellSize * size.x : cellSize;
-        GameObject model = UseModels ? FindModel(def.type) : null;
+        GameObject model = UseModels ? FindModel(def) : null;
         if (model != null) CreateModelVisual(root.transform, def, model, vis);
         else CreatePrimitiveVisual(root.transform, def, vis);
 

@@ -1591,24 +1591,21 @@ public class AssemblyHud : MonoBehaviour
 
     void BuildConfirm()
     {
-        var dim = UiKit.Panel(root.transform, "ConfirmRemoveAll", new Color(0f, 0f, 0f, 0.55f));
-        UiKit.Stretch(dim.rectTransform);
-        confirmRoot = dim.gameObject;
-        var box = UiKit.Panel(dim.transform, "Box", new Color(0.12f, 0.20f, 0.30f, 0.98f));
-        UiKit.Anchor(box.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(620f, 260f));
-        confirmText = UiKit.Label(box.rectTransform, "Text", "", 30, FontStyle.Bold, Color.white);
-        UiKit.Anchor(confirmText.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -30f), new Vector2(580f, 110f));
-        confirmOk = UiKit.Button(box.rectTransform, "Ok", "確定", 30, new Color(0.62f, 0.20f, 0.18f, 1f));
-        UiKit.Anchor((RectTransform)confirmOk.transform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(-130f, 28f), new Vector2(220f, 76f));
-        confirmCancel = UiKit.Button(box.rectTransform, "Cancel", "取消", 30, new Color(0.35f, 0.36f, 0.40f, 1f));
-        UiKit.Anchor((RectTransform)confirmCancel.transform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(130f, 28f), new Vector2(220f, 76f));
+        // 小小的半透明框，後面的車還看得到（不蓋整個畫面）
+        var box = UiKit.Panel(root.transform, "ConfirmRemoveAll", new Color(0.08f, 0.12f, 0.18f, 0.72f));
+        UiKit.Anchor(box.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 60f), new Vector2(420f, 150f));
+        confirmRoot = box.gameObject;
+        confirmText = UiKit.Label(box.rectTransform, "Text", "", 24, FontStyle.Bold, Color.white);
+        UiKit.Anchor(confirmText.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -14f), new Vector2(400f, 56f));
+        confirmOk = UiKit.Button(box.rectTransform, "Ok", "確定", 24, new Color(0.62f, 0.20f, 0.18f, 0.9f));
+        UiKit.Anchor((RectTransform)confirmOk.transform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(-85f, 16f), new Vector2(150f, 54f));
+        confirmCancel = UiKit.Button(box.rectTransform, "Cancel", "取消", 24, new Color(0.35f, 0.36f, 0.40f, 0.9f));
+        UiKit.Anchor((RectTransform)confirmCancel.transform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(85f, 16f), new Vector2(150f, 54f));
         confirmOk.onClick.AddListener(() => CloseConfirm(true));
         confirmCancel.onClick.AddListener(() => CloseConfirm(false));
         // 十字鍵只在這兩顆之間左右切換
         confirmOk.navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnRight = confirmCancel, selectOnLeft = confirmCancel };
         confirmCancel.navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnLeft = confirmOk, selectOnRight = confirmOk };
-        // 鍵盤／手把提示
-        PadGlyph.Badges(confirmCancel, PadBtn.B, "Esc", 30f);
         confirmRoot.SetActive(false);
     }
 

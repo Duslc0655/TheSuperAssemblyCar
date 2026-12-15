@@ -1133,8 +1133,15 @@ public static class CarShell
         float z = (front ? 1f : -1f) * 0.53f;
         if (front && eq.guard == 3)   // 鏟雪板：車頭一片往前斜的黃色大鏟子
         {
-            Box(shell, "Plow", yellowMat, new Vector3((l + r) * 0.5f, -0.22f, z * 1.25f), new Vector3(r - l + 0.1f, 0.5f, 0.06f), new Vector3(-25f, 0f, 0f));
-            Box(shell, "PlowArm", blackMat, new Vector3((l + r) * 0.5f, -0.3f, z * 1.08f), new Vector3(0.12f, 0.1f, 0.2f));
+            // 側面看是「ㄈ」字：兩格高的直板，上緣往前伸比較長、下緣往前伸比較短（開口朝前，把東西兜住推開）
+            float cx = (l + r) * 0.5f, w = r - l + 0.14f, sz = Mathf.Sign(z);
+            float zb = Mathf.Abs(z) + 0.35f;   // 直板離車頭的位置
+            Box(shell, "Plow", yellowMat, new Vector3(cx, 0.38f, sz * zb), new Vector3(w, 2f, 0.08f));
+            Box(shell, "PlowTop", yellowMat, new Vector3(cx, 1.34f, sz * (zb + 0.33f)), new Vector3(w, 0.08f, 0.66f));      // 上面：長
+            Box(shell, "PlowBottom", yellowMat, new Vector3(cx, -0.58f, sz * (zb + 0.17f)), new Vector3(w, 0.08f, 0.34f));  // 下面：短
+            Box(shell, "PlowEdge", blackMat, new Vector3(cx, -0.6f, sz * (zb + 0.34f)), new Vector3(w, 0.1f, 0.06f));       // 下緣刀口
+            Box(shell, "PlowArm", blackMat, new Vector3(cx, -0.1f, sz * (Mathf.Abs(z) + 0.17f)), new Vector3(0.14f, 0.14f, 0.36f));
+            Box(shell, "PlowArmTop", blackMat, new Vector3(cx, 0.8f, sz * (Mathf.Abs(z) + 0.17f)), new Vector3(0.14f, 0.14f, 0.36f));
         }
         else if (front && eq.guard == 4)   // 雷射：一道紅光＋兩端的發射器
         {

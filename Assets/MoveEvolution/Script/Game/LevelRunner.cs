@@ -422,6 +422,7 @@ public class LevelRunner : MonoBehaviour
             if (Elapsed <= TargetTime) Bonus += 5;
             if (Monitor.MinComfort >= 90f) Bonus += 5;
             if (Monitor.MinIntegrity >= 99.5f) Bonus += 5;
+            Bonus += Monitor.PiggyBonus;   // 小豬撲滿平安送到
         }
         PointsGained = PlayerProgress.Record(commission, success, Stars, progress, Bonus);
         Report = Diagnosis.Build(this);

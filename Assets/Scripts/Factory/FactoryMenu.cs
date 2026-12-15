@@ -31,7 +31,7 @@ public class FactoryMenu : MonoBehaviour
     const string AssemblyGuide =
         "組裝｜左鍵放零件（紅框外不能放）　右鍵刪除　1–0 換零件　中鍵拖曳旋轉視角\n" +
         "試駕｜T 開始／結束　WASD 駕駛　Shift 煞車　Space 手煞車\n" +
-        "手把｜LB/RB 換類別　十字選　A 打開／放　B 返回　X 刪　Y 轉向　View 試駕　Start 出發\n" +
+        "手把｜LB/RB 換分頁　十字選　A 打開／放　B 返回　X 刪　Y 轉向　View 試駕　Start 出發\n" +
         "實測｜右邊選駕駛模式，按「出發實測」開到城市　（F1 收起）";
 
     GridBuilder builder;
@@ -576,7 +576,7 @@ public class FactoryMenu : MonoBehaviour
     // 組裝時，畫面上方：預設一行按鍵提示（F1 展開完整說明＋紅框狀態）；有方塊超出紅框時一定會提醒
     void Update()
     {
-        // 返回（手把 B／滑鼠右鍵）：訂單詳細 → 訂單列表 → 收起
+        // 返回（手把 B／Esc）：訂單詳細 → 訂單列表 → 收起
         if (GamepadNav.MenuContext && GameInput.MenuBackPressed && mode == Mode.Orders)
         {
             if (detailView != null && detailView.activeSelf) ShowGrid();

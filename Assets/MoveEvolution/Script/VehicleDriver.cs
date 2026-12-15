@@ -17,6 +17,29 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
     public float steerSpring = 200f;            // 轉向彈簧的力道
     public float steerDamper = 20f;
     public float steerSign = 1f;                // 如果按 D 輪胎往左轉，改成 -1
+    [Tooltip("水晶球方向盤：左右顛倒")]
+    public bool invertSteer;
+    [Tooltip("街機搖桿：方向盤不轉，改成 ArcadeTurn 瞬間轉 90／180 度")]
+    public bool arcadeSteer;
+
+    [Header("懸吊（Equipment.suspType）")]
+    [Tooltip("力場懸吊：從下面來的撞擊（落地）不會撞壞零件")]
+    public bool fallImmune;
+    [Tooltip("果凍懸吊：落地會彈起來，車身像果凍一樣晃")]
+    public bool jelly;
+
+    [Header("尾翼、保險桿的特殊效果（Equipment）")]
+    [Tooltip("保險桿：3 鏟雪板 4 雷射 5 橡皮鴨鴨")]
+    public int guardKind;
+    [Tooltip("風箏：開越快拉越大力，車尾被拉起來")]
+    public bool kite;
+    float guardCooldown;
+
+    [Header("車體材質（Equipment.material）")]
+    [Tooltip("0 鋼板 1 木板 2 防彈裝甲 3 奈米癒合 4 果凍 5 玻璃")]
+    public int material;
+    float matBounceCooldown;
+    static PhysicsMaterial jellyPhys;
 
     [Header("試駕開始時")]
     public float wheelScale = 1.3f;
@@ -60,7 +83,7 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
     public void SetInput(float throttle, float steer, float brake, bool handbrake = false)
     {
         inThrottle = Mathf.Clamp(throttle, -1f, 1f);
-        inSteer = Mathf.Clamp(steer, -1f, 1f);
+        inSteer = Mathf.Clamp(steer, -1f, 1f) * (invertSteer ? -1f : 1f);
         inBrake = Mathf.Clamp01(brake);
         inHandbrake = handbrake;
     }
@@ -169,6 +192,7 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
             info.cell = kv.Key;
             info.broken = false;
             info.chunk = null;
+            if (info.def.IsBodyLike) ApplyMaterial(info);
             if (info.def.IsWheel)
             {
                 maxWheelR = Mathf.Max(maxWheelR, info.def.WheelRadiusMul);
@@ -215,10 +239,378 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
         RecomputeBounds();
         Fuel = FuelMax;
         ApplyTires();
+        ApplyEngine();
         // 兩顆輪子、而且前後排成一直線 → 機車（要平衡）
         IsTwoWheel = wheels.Count == 2 && wheels[0].info.cell.x == wheels[1].info.cell.x;
         if (IsTwoWheel) maxSteerAngle *= twoWheelSteerMul;
         return true;
+    }
+
+    // ───────────────────────── 車體材質 ─────────────────────────
+    // 主體、薄板換成這台車的材質：重量、耐撞照倍率（從零件表的原本數值算，重複組裝不會越乘越多）
+    void ApplyMaterial(BlockInfo info)
+    {
+        var orig = CarLibrary.FindPart(info.def.PartKey) ?? info.def;
+        int m = Mathf.Clamp(material, 0, EquipmentCatalog.MatNames.Length - 1);
+        if (m == 0) { info.def = orig; ResetPhys(info); return; }
+        var d = orig.Clone();
+        d.mass *= EquipmentCatalog.MatMassMul[m];
+        d.strength *= EquipmentCatalog.MatStrengthMul[m];
+        info.def = d;
+        ResetPhys(info);
+        if (m == 4)
+        {
+            if (jellyPhys == null)
+                jellyPhys = new PhysicsMaterial("JellyBody") { bounciness = 0.85f, dynamicFriction = 0.4f, staticFriction = 0.4f, bounceCombine = PhysicsMaterialCombine.Maximum };
+            foreach (var c in info.GetComponents<Collider>()) c.sharedMaterial = jellyPhys;
+        }
+    }
+
+    static void ResetPhys(BlockInfo info)
+    {
+        foreach (var c in info.GetComponents<Collider>()) if (c.sharedMaterial != null && c.sharedMaterial.name == "JellyBody") c.sharedMaterial = null;
+    }
+
+    // 奈米癒合：被撞掉的主體、薄板記住原本的位置，過一陣子自己飛回來黏好
+    class NanoPiece { public BlockInfo block; public Vector3 localPos; public Quaternion localRot; public float brokeAt; public float flyStart = -1f; public Vector3 fromPos; public Quaternion fromRot; }
+    readonly List<NanoPiece> nanoPieces = new List<NanoPiece>();
+    const float NanoWait = 2.5f, NanoFly = 1.2f;
+
+    void NanoRemember(BlockInfo b)
+    {
+        var t = mainChunk.transform;
+        nanoPieces.Add(new NanoPiece
+        {
+            block = b,
+            localPos = t.InverseTransformPoint(b.transform.position),
+            localRot = Quaternion.Inverse(t.rotation) * b.transform.rotation,
+            brokeAt = Time.time,
+        });
+    }
+
+    void NanoStep()
+    {
+        if (nanoPieces.Count == 0 || mainChunk == null) return;
+        var mt = mainChunk.transform;
+        for (int i = nanoPieces.Count - 1; i >= 0; i--)
+        {
+            var p = nanoPieces[i];
+            var b = p.block;
+            if (b == null || b.chunk == null) { nanoPieces.RemoveAt(i); continue; }
+            if (Time.time - p.brokeAt < NanoWait) continue;
+            var debris = b.chunk;
+            if (p.flyStart < 0f)
+            {
+                // 開始飛回來：碎塊變成不受物理影響，碰撞先關掉
+                p.flyStart = Time.time;
+                p.fromPos = b.transform.position; p.fromRot = b.transform.rotation;
+                if (debris.rb != null) debris.rb.isKinematic = true;
+                foreach (var c in b.GetComponents<Collider>()) c.enabled = false;
+            }
+            float k = Mathf.Clamp01((Time.time - p.flyStart) / NanoFly);
+            float e = k * k * (3f - 2f * k);
+            Vector3 target = mt.TransformPoint(p.localPos);
+            Quaternion trot = mt.rotation * p.localRot;
+            b.transform.SetPositionAndRotation(Vector3.Lerp(p.fromPos, target, e), Quaternion.Slerp(p.fromRot, trot, e));
+            if (k < 1f) continue;
+
+            // 黏回去
+            b.transform.SetParent(mt, true);
+            b.transform.SetPositionAndRotation(target, trot);
+            debris.blocks.Remove(b);
+            if (debris.blocks.Count == 0 && debris != mainChunk) { chunks.Remove(debris); Destroy(debris.gameObject); }
+            b.chunk = mainChunk;
+            b.broken = false;
+            mainChunk.blocks.Add(b);
+            CarShell.Unsolidify(b);   // 黏回去：換回原本跟旁邊連在一起的車殼
+            foreach (var c in b.GetComponents<Collider>()) c.enabled = true;
+            mainChunk.RefreshMass();
+            RefreshIgnores();
+            RecomputeBounds();
+            nanoPieces.RemoveAt(i);
+        }
+    }
+
+    // ───────────────────────── 特殊保險桿 ─────────────────────────
+    /// <summary>撞到的點在不在車頭（最前面一格以內）。</summary>
+    bool IsFrontPoint(Vector3 world)
+    {
+        if (mainChunk == null) return false;
+        Vector3 l = mainChunk.transform.InverseTransformPoint(world);
+        float front = forwardSign > 0f ? cachedBounds.max.z : -cachedBounds.min.z;
+        return l.z * forwardSign > front - cellSize * 1.2f && l.y > cachedBounds.min.y + cellSize * 0.2f;
+    }
+
+    /// <summary>車頭撞到東西：鏟開、切開或彈開。回傳 true = 這次撞擊不算傷害。</summary>
+    bool GuardHit(Collision col)
+    {
+        if (mainChunk == null || col.contactCount == 0) return false;
+        var cp = col.GetContact(0);
+        if (cp.normal.y > 0.6f || !IsFrontPoint(cp.point)) return false;   // 地面、不是車頭
+        var rb = mainChunk.rb;
+        Vector3 fwd = Vector3.ProjectOnPlane(mainChunk.transform.forward * forwardSign, Vector3.up).normalized;
+        float speed = Mathf.Abs(Vector3.Dot(rb.linearVelocity, fwd));
+        var npc = col.collider.GetComponentInParent<SimpleVehicle>();
+        bool prop = npc == null && col.rigidbody != null && !col.rigidbody.isKinematic && col.collider.name.Contains("Barrel");
+        switch (guardKind)
+        {
+            case 3:   // 鏟雪板：往旁邊鏟開
+            {
+                var other = npc != null ? npc.Body : prop ? col.rigidbody : null;
+                if (other == null) return true;
+                float side = Vector3.Dot(other.worldCenterOfMass - rb.worldCenterOfMass, mainChunk.transform.right) >= 0f ? 1f : -1f;
+                Vector3 push = (mainChunk.transform.right * side * 0.9f + fwd * 0.6f + Vector3.up * 0.35f).normalized * (speed * 0.9f + 3f);
+                other.AddForce(push, ForceMode.VelocityChange);
+                other.AddTorque(Vector3.up * side * 2f, ForceMode.VelocityChange);
+                return true;
+            }
+            case 4:   // 雷射：水平切成上下兩半（上半截往上飛）
+            {
+                if (npc != null)
+                {
+                    if (npc.TwoWheel) npc.Wreck();   // 機車有騎士：只撞倒，不切
+                    else LaserCut.Cut(npc.gameObject, Vector3.up, rb.linearVelocity);
+                    return true;
+                }
+                if (prop) { LaserCut.Cut(col.rigidbody.gameObject, Vector3.up, rb.linearVelocity); return true; }
+                return false;
+            }
+            case 5:   // 橡皮鴨鴨：嘎一聲彈開
+            {
+                if (Time.time < guardCooldown) return true;
+                guardCooldown = Time.time + 0.35f;
+                float dv = col.relativeVelocity.magnitude;
+                rb.AddForce(-fwd * (Mathf.Min(dv, 12f) * 0.7f + 1.5f) + Vector3.up * 1.2f, ForceMode.VelocityChange);
+                if (col.rigidbody != null && !col.rigidbody.isKinematic) col.rigidbody.AddForce(fwd * Mathf.Min(dv, 12f) * 0.4f, ForceMode.VelocityChange);
+                LaserCut.Quack(cp.point);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // 風箏：開越快往上拉越大力（拉在車尾上方），也會往後拖
+    void KiteStep()
+    {
+        if (mainChunk == null) return;
+        var rb = mainChunk.rb;
+        var t = mainChunk.transform;
+        float v = rb.linearVelocity.magnitude;
+        float lift = Mathf.Min(0.011f * v * v, 7.5f);
+        Vector3 tail = t.TransformPoint(new Vector3(cachedBounds.center.x, cachedBounds.max.y, forwardSign > 0f ? cachedBounds.min.z : cachedBounds.max.z));
+        rb.AddForceAtPosition(Vector3.up * lift * TotalMass, tail, ForceMode.Force);
+        if (v > 0.5f) rb.AddForce(-rb.linearVelocity.normalized * 0.003f * v * v * TotalMass, ForceMode.Force);
+    }
+
+    // ───────────────────────── 果凍懸吊 ─────────────────────────
+    // 落地時往上彈（會一直彈好幾下）；車身外觀照一個彈簧值壓扁、拉長（只動外觀，碰撞不變）。
+    float jellyX, jellyV, lastVy;
+    readonly Dictionary<Transform, Vector3> jellyPos = new Dictionary<Transform, Vector3>();
+    readonly Dictionary<Transform, Vector3> jellyScale = new Dictionary<Transform, Vector3>();
+
+    void JellyStep()
+    {
+        if (mainChunk == null) return;
+        var rb = mainChunk.rb;
+        float dt = Time.fixedDeltaTime, s = cellSize / 0.5f;
+        float vy = rb.linearVelocity.y;
+        float dvy = vy - lastVy;
+        // 落地（往下掉得很快、突然停住）：彈回去
+        if (lastVy < -2.5f * s && dvy > 2f * s) rb.AddForce(Vector3.up * (-lastVy) * 0.55f, ForceMode.VelocityChange);
+        jellyV -= dvy * 0.05f;
+        lastVy = vy;
+        jellyV += (-160f * jellyX - 3f * jellyV) * dt;
+        jellyX = Mathf.Clamp(jellyX + jellyV * dt, -0.3f, 0.3f);
+    }
+
+    void LateUpdate()
+    {
+        if (!jelly || mainChunk == null) return;
+        Transform ct = mainChunk.transform;
+        Vector3 c = cachedBounds.center;
+        float x = jellyX;
+        Vector3 S = new Vector3(1f + 0.5f * x, 1f - x, 1f + 0.5f * x);   // 壓扁時往兩邊胖
+        foreach (var b in mainChunk.blocks)
+        {
+            if (b == null || b.broken) continue;
+            Transform bt = b.transform;
+            Vector3 pb = ct.InverseTransformPoint(bt.position);
+            Vector3 delta = Vector3.Scale(pb - c, S) + c - pb;                // 方塊中心要移多少（車身座標）
+            Vector3 offLocal = bt.InverseTransformVector(ct.TransformVector(delta));
+            Vector3 f;
+            Vector3 dx = ct.InverseTransformDirection(bt.right), dy = ct.InverseTransformDirection(bt.up), dz = ct.InverseTransformDirection(bt.forward);
+            f = new Vector3(Abs3(dx, S), Abs3(dy, S), Abs3(dz, S));
+            for (int i = 0; i < bt.childCount; i++)
+            {
+                Transform v = bt.GetChild(i);
+                if (v.GetComponent<Collider>() != null) continue;
+                Vector3 p0, s0;
+                if (!jellyPos.TryGetValue(v, out p0)) { p0 = v.localPosition; jellyPos[v] = p0; jellyScale[v] = v.localScale; }
+                s0 = jellyScale[v];
+                v.localPosition = Vector3.Scale(p0, f) + offLocal;
+                v.localScale = Vector3.Scale(s0, f);
+            }
+        }
+    }
+
+    static float Abs3(Vector3 d, Vector3 S) { return Mathf.Abs(d.x) * S.x + Mathf.Abs(d.y) * S.y + Mathf.Abs(d.z) * S.z; }
+
+    // ───────────────────────── 街機搖桿：瞬間轉向 ─────────────────────────
+    float arcadeLeft;   // 還要轉幾度（正 = 右轉）
+
+    /// <summary>街機搖桿：車頭照車子自己的方向轉 deg 度（90 = 右轉、-90 = 左轉、180 = 迴轉）。PlayerVehicleInput 在按下的那一下呼叫。</summary>
+    public void ArcadeTurn(float deg)
+    {
+        if (!arcadeSteer || mainChunk == null || Mathf.Abs(arcadeLeft) > 1f) return;
+        arcadeLeft = deg;
+    }
+
+    /// <summary>用很快的角速度把車頭甩過去（大約 0.15 秒），速度方向跟著一起轉（不然會橫著滑）。</summary>
+    void ArcadeStep()
+    {
+        if (Mathf.Abs(arcadeLeft) < 0.5f || mainChunk == null) { arcadeLeft = 0f; return; }
+        var rb = mainChunk.rb;
+        float dt = Time.fixedDeltaTime;
+        float step = Mathf.Sign(arcadeLeft) * Mathf.Min(Mathf.Abs(arcadeLeft), 650f * dt);
+        arcadeLeft -= step;
+        Vector3 av = rb.angularVelocity;
+        rb.angularVelocity = new Vector3(av.x, step * Mathf.Deg2Rad / dt, av.z);
+        rb.linearVelocity = Quaternion.AngleAxis(step, Vector3.up) * rb.linearVelocity;
+        if (Mathf.Abs(arcadeLeft) < 0.5f) { arcadeLeft = 0f; rb.angularVelocity = new Vector3(av.x, 0f, av.z); }
+    }
+
+    // ───────────────────────── 引擎（EngineCatalog）─────────────────────────
+    // 一台車只有一顆引擎零件（底盤自帶的動力另外算一顆）。沒裝引擎零件 = 汽油引擎的手感、沒有特殊效果。
+    EngineDef engine;
+    BlockInfo engineBlock;
+    float engineTorqueMul = 1f;
+    float turboSpool;            // 渦輪：0 → 1，油門踩越久越滿
+    float windEnergy = 1f;       // 發條：1 = 剛上緊，越跑越少，停下來回滿
+    readonly HashSet<Collider> ownColliders = new HashSet<Collider>();
+    readonly RaycastHit[] hoverHits = new RaycastHit[8];
+    float hoverBottomY;
+
+    /// <summary>目前裝的引擎（沒裝引擎零件是 null）。</summary>
+    public EngineDef Engine => engine;
+    /// <summary>發條剩多少（0–1，給 HUD 用）。</summary>
+    public float WindEnergy => windEnergy;
+    public bool IsHovering => engine != null && engine.kind == EngineKind.Hover;
+
+    void ApplyEngine()
+    {
+        engine = null; engineBlock = null; engineTorqueMul = 1f;
+        if (mainChunk == null) return;
+        foreach (var b in mainChunk.blocks)
+            if (b.def.type == PartType.Engine) { engineBlock = b; engine = EngineCatalog.Of(b.def); break; }
+        if (engine == null) return;
+        topSpeed *= engine.speedMul;
+        engineTorqueMul = engine.torqueMul;
+        turboSpool = 0f; windEnergy = 1f;
+        ownColliders.Clear();
+        foreach (var c in GetComponentsInChildren<Collider>(true)) ownColliders.Add(c);
+        foreach (var w in wheels) if (w.col != null) ownColliders.Add(w.col);
+        if (engine.kind == EngineKind.Hover) hoverBottomY = WheelBottomLocalY();
+    }
+
+    /// <summary>這一格的引擎倍率：扭力、極速（渦輪、發條、電動會隨狀況變）。</summary>
+    void EngineFactors(float speed, float topMs, float thr, bool hasPower, out float tq, out float sp)
+    {
+        tq = 1f; sp = 1f;
+        if (engine == null) return;
+        float dt = Time.fixedDeltaTime;
+        switch (engine.kind)
+        {
+            case EngineKind.Turbo:
+                turboSpool = Mathf.Clamp01(turboSpool + (Mathf.Abs(thr) > 0.1f && hasPower ? dt / 3.5f : -dt / 1.5f));
+                tq = Mathf.Lerp(0.5f, 1.9f, turboSpool);
+                sp = Mathf.Lerp(0.85f, 1f, turboSpool);
+                break;
+            case EngineKind.WindUp:
+                bool moving = speed > 0.3f * cellSize / 0.5f;
+                if (Mathf.Abs(thr) > 0.05f && hasPower) windEnergy -= dt / 10f;   // 一直踩：大約 10 秒就沒力
+                else if (!moving) windEnergy += dt / 2.5f;                           // 停下來：2.5 秒上緊
+                windEnergy = Mathf.Clamp01(windEnergy);
+                tq = Mathf.Lerp(0.25f, 2.6f, windEnergy);
+                sp = Mathf.Lerp(0.3f, 1.6f, windEnergy);
+                break;
+            default:
+                if (engine.id == "Electric") tq = Mathf.Lerp(1.3f, 0.75f, Mathf.Clamp01(speed / topMs));   // 電動：起步最猛，越快越沒力
+                break;
+        }
+    }
+
+    /// <summary>噴射引擎：從引擎的位置往前直推（推力在車身後上方 → 很容易抬頭、翻車）。</summary>
+    void JetThrust(float thr)
+    {
+        if (thr <= 0.01f || mainChunk == null || engineBlock == null || engineBlock.chunk != mainChunk) return;
+        var rb = mainChunk.rb;
+        float s = cellSize / 0.5f;
+        Vector3 fwd = mainChunk.transform.forward * forwardSign;
+        // 每一顆噴射引擎各推一次（放兩顆就兩倍推力）
+        foreach (var b in mainChunk.blocks)
+            if (b != null && !b.broken && b.def.type == PartType.Engine)
+                rb.AddForceAtPosition(fwd * thr * TotalMass * 12f * s, b.transform.position, ForceMode.Force);
+    }
+
+    /// <summary>
+    /// 反重力：四個角往下打射線，像彈簧一樣把車身撐在地面上方（不靠輪子）；
+    /// 油門直接往前推、方向鍵直接轉車頭；側向幾乎沒摩擦力，轉彎會一直滑。
+    /// </summary>
+    void HoverStep(float thr, bool braking, float topMs)
+    {
+        var rb = mainChunk.rb;
+        var t = mainChunk.transform;
+        float s = cellSize / 0.5f;
+        float m = TotalMass;
+        Bounds lb = cachedBounds;
+        float gap = 0.45f * s;   // 輪子底部離地多高
+        float shrink = 0.8f;
+        Vector3 c = lb.center;
+        Vector2[] k = { new Vector2(-1, -1), new Vector2(1, -1), new Vector2(-1, 1), new Vector2(1, 1) };
+        foreach (var q in k)
+        {
+            Vector3 local = new Vector3(c.x + q.x * lb.extents.x * shrink, hoverBottomY, c.z + q.y * lb.extents.z * shrink);
+            Vector3 p = t.TransformPoint(local);
+            float h = GroundBelow(p + Vector3.up * 0.5f * s, 4f * s) - 0.5f * s;
+            if (h > 3.5f * s) continue;   // 底下沒有地面：自由落下
+            float vy = Vector3.Dot(rb.GetPointVelocity(p), Vector3.up);
+            float acc = Mathf.Clamp(Physics.gravity.magnitude + (gap - h) * 45f / s - vy * 7f, 0f, 60f);
+            rb.AddForceAtPosition(Vector3.up * acc * m * 0.25f, p, ForceMode.Force);
+        }
+
+        // 扶正（只擋前後左右傾，不擋轉向）
+        Vector3 av = rb.angularVelocity;
+        Vector3 tilt = Vector3.Cross(t.up, Vector3.up);
+        rb.AddTorque(tilt * 30f - (av - Vector3.up * av.y) * 5f, ForceMode.Acceleration);
+
+        Vector3 fwd = Vector3.ProjectOnPlane(t.forward * forwardSign, Vector3.up).normalized;
+        Vector3 right = Vector3.Cross(Vector3.up, fwd);
+        Vector3 v = rb.linearVelocity;
+        float vF = Vector3.Dot(v, fwd), vR = Vector3.Dot(v, right);
+        float accel = 6f * s * engineTorqueMul;
+        if (!braking && ((thr > 0f && vF < topMs) || (thr < 0f && vF > -topMs * 0.4f)))
+            rb.AddForce(fwd * thr * accel * m, ForceMode.Force);
+        // 方向鍵直接轉車頭（倒車時反過來）
+        float yawTarget = inSteer * steerSign * 1.6f * (vF < -0.3f ? -1f : 1f);
+        rb.AddTorque(Vector3.up * (yawTarget - av.y) * 5f, ForceMode.Acceleration);
+        // 側滑：只有一點點側向阻力；煞車＝整台慢下來
+        rb.AddForce(-right * vR * 0.6f * m, ForceMode.Force);
+        Vector3 flat = Vector3.ProjectOnPlane(v, Vector3.up);
+        rb.AddForce(-flat * (braking ? 2.5f : 0.15f) * m, ForceMode.Force);
+    }
+
+    /// <summary>從 origin 往下多遠碰到「不是自己的」東西（沒碰到回傳很大的數）。</summary>
+    float GroundBelow(Vector3 origin, float maxDist)
+    {
+        int n = Physics.RaycastNonAlloc(origin, Vector3.down, hoverHits, maxDist, ~0, QueryTriggerInteraction.Ignore);
+        float best = float.MaxValue;
+        for (int i = 0; i < n; i++)
+        {
+            var col = hoverHits[i].collider;
+            if (col == null || ownColliders.Contains(col) || col.attachedRigidbody == MainBody) continue;
+            if (hoverHits[i].distance < best) best = hoverHits[i].distance;
+        }
+        return best;
     }
 
     // ───────────────────────── 輪胎（TireCatalog）─────────────────────────
@@ -377,7 +769,7 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
             for (int i = 0; i < comps.Count; i++)
             {
                 if (i == keep) continue;
-                foreach (var b in comps[i]) c.blocks.Remove(b);
+                foreach (var b in comps[i]) { c.blocks.Remove(b); CarShell.Solidify(b); }   // 斷開的那一群：主體變完整方塊
                 CreateChunk(comps[i], c);
             }
         }
@@ -557,11 +949,32 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
             float dv = col.impulse.magnitude / Mathf.Max(0.01f, mainChunk.rb.mass);
             if (dv > crashImpactDv) Crash(col.GetContact(0).point);
         }
+        // 果凍：撞到東西就抖一下
+        if (jelly && mainChunk != null) jellyV += Mathf.Min(col.impulse.magnitude / Mathf.Max(0.01f, mainChunk.rb.mass), 8f) * 0.15f;
+        // 果凍車身：撞到牆、車子（不是地面）會被彈開
+        if (material == 4 && mainChunk != null && col.contactCount > 0 && Time.time > matBounceCooldown)
+        {
+            var cp0 = col.GetContact(0);
+            if (Mathf.Abs(cp0.normal.y) < 0.6f)
+            {
+                float dv = col.relativeVelocity.magnitude;
+                if (dv > 1.5f)
+                {
+                    matBounceCooldown = Time.time + 0.25f;
+                    Vector3 away = cp0.normal; if (Vector3.Dot(away, mainChunk.rb.worldCenterOfMass - cp0.point) < 0f) away = -away;
+                    mainChunk.rb.AddForce(away * Mathf.Min(dv, 12f) * 0.7f + Vector3.up * 1f, ForceMode.VelocityChange);
+                }
+            }
+        }
+
+        if (guardKind >= 3 && GuardHit(col)) return;   // 鏟雪板、雷射、橡皮鴨鴨：車頭不會撞壞
+
         var sums = new Dictionary<BlockInfo, float>();
         var points = new Dictionary<BlockInfo, Vector3>();
         for (int i = 0; i < col.contactCount; i++)
         {
             ContactPoint cp = col.GetContact(i);
+            if (fallImmune && cp.normal.y > 0.6f) continue;   // 力場懸吊：從下面撞上來的（落地）不算
             BlockInfo bi = cp.thisCollider.GetComponent<BlockInfo>();
             if (bi == null) continue;
             float cur;
@@ -576,7 +989,7 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
             if (bi.broken) continue;
             float limit = bi.def.strength * strengthMultiplier;
             // 零件模型有分塊（Piece_*）：撞得夠大力，撞擊點附近的碎塊先噴掉（還沒撞散也會爛）
-            if (kv.Value > limit * shatterStart) Shatter(bi, points[bi], kv.Value / limit);
+            if (kv.Value > limit * shatterStart && !(material == 3 && bi.def.IsBodyLike)) Shatter(bi, points[bi], kv.Value / limit);   // 奈米：整塊飛走再飛回來，不碎
             if (logImpacts && kv.Value > limit * 0.3f)
                 Debug.Log(bi.def.displayName + " 受到衝量 " + kv.Value.ToString("0.0") + " / 耐受 " + limit.ToString("0"));
             if (kv.Value > limit && pendingSet.Add(bi))
@@ -598,6 +1011,7 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
             BreakBlock(p.block, p.point);
             changed = true;
         }
+        if (changed) ChassisCollapse();
         if (changed)
         {
             AttachWheels();
@@ -605,6 +1019,48 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
             RecountDrive();
             RecomputeBounds();
         }
+    }
+
+    /// <summary>
+    /// 四輪車：底座撞壞，或上面的東西跟底座斷開 → 沒連在底座上的零件全部解體（底座壞掉的話連輪子都飛掉）。
+    /// </summary>
+    void ChassisCollapse()
+    {
+        if (IsTwoWheel) return;
+        BlockInfo ch = null;
+        foreach (var c in chunks)
+            foreach (var b in c.blocks)
+                if (b != null && b.def != null && b.def.chassisId != null) ch = b;
+        if (ch == null) return;   // 沒有底座的車（舊存檔）照原本的規則
+        bool chassisGone = ch.broken;
+        var victims = new List<BlockInfo>();
+        foreach (var c in chunks)
+            foreach (var b in c.blocks)
+            {
+                if (b == null || b.broken) continue;
+                if (b.def.IsWheel && !chassisGone) continue;           // 底座還在：輪子留在底座上
+                if (!chassisGone && b.chunk == ch.chunk) continue;     // 還連在底座上的不拆
+                victims.Add(b);
+            }
+        Vector3 center = ch.transform.position - Vector3.up * cellSize;
+        foreach (var v in victims)
+            if (!v.broken) BreakBlock(v, center + Random.insideUnitSphere * cellSize);
+        if (mainChunk == null || mainChunk.blocks.Count == 0) PickMainChunk();
+    }
+
+    /// <summary>主車體不見了：改用有底座的那一塊（底座撞爛也算），沒有就挑最重的。</summary>
+    void PickMainChunk()
+    {
+        VehicleChunk best = null; float bestM = -1f;
+        foreach (var c in chunks)
+        {
+            if (c == null || c.blocks.Count == 0 || c.rb == null) continue;
+            bool hasChassis = false;
+            foreach (var b in c.blocks) if (b != null && b.def != null && b.def.chassisId != null) { hasChassis = true; break; }
+            float m = c.rb.mass + (hasChassis ? 100000f : 0f);
+            if (m > bestM) { bestM = m; best = c; }
+        }
+        mainChunk = best;
     }
 
     void BreakBlock(BlockInfo b, Vector3 point)
@@ -625,7 +1081,10 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
             return;
         }
 
-        Shatter(b, point, 99f);   // 整個零件撞散：分塊全部炸開
+        bool nano = material == 3 && b.def.IsBodyLike && b.chunk != null && b.chunk == mainChunk;
+        if (nano) NanoRemember(b);
+        else Shatter(b, point, 99f);
+        CarShell.Solidify(b);   // 掉下來的主體、薄板變成完整的方塊（不然只剩外面幾面，像空殼）   // 整個零件撞散：分塊全部炸開
         if (b.def.chassisId != null && IsTwoWheel) { ChassisBroken = true; crashed = true; }   // 機車底盤撞爛：整台報銷
         VehicleChunk old = b.chunk;
         if (old == null) return;
@@ -638,6 +1097,7 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
         {
             chunks.Remove(old);
             Destroy(old.gameObject);
+            if (old == mainChunk) PickMainChunk();   // 主車體整塊拆光了：鏡頭改跟剩下的（不然鏡頭會掉到地圖底下）
         }
         else
         {
@@ -704,8 +1164,9 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
         ProcessPending();
 
         int driveWheels = CountDriveWheels();
-        bool hasPower = Fuel > 0f && EngineCount > 0 && driveWheels > 0;
-        float torquePerWheel = hasPower ? EngineCount * enginePower * tireTorqueMul / driveWheels : 0f;
+        bool hover = IsHovering && mainChunk != null && engineBlock != null && engineBlock.chunk == mainChunk && !engineBlock.broken;
+        bool hasPower = Fuel > 0f && EngineCount > 0 && (driveWheels > 0 || hover);
+        float torquePerWheel = hasPower && driveWheels > 0 ? EngineCount * enginePower * tireTorqueMul * engineTorqueMul / driveWheels : 0f;
 
         // 下雨了：輪胎換成濕地摩擦力
         if (CityWeather.Wet != tiresWet) { tiresWet = CityWeather.Wet; SetTireMaterials(); }
@@ -719,6 +1180,27 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
         float steerAngle = inSteer * maxSteerAngle
                          * Mathf.Lerp(1f, highSpeedSteerFactor, Mathf.Clamp01(speed / topMs))
                          * steerSign;
+
+        if (arcadeSteer) { steerAngle = 0f; ArcadeStep(); }
+        if (jelly) JellyStep();
+        if (kite) KiteStep();
+        if (material == 3) NanoStep();
+
+        // 引擎：渦輪／發條／電動的倍率；噴射往前推；反重力整台浮起來（輪子只是掛著空轉）
+        float eTq, eSp;
+        EngineFactors(speed, topMs, thr, hasPower, out eTq, out eSp);
+        torquePerWheel *= eTq;
+        if (hasPower && engine != null && engine.kind == EngineKind.Jet) JetThrust(thr);
+        if (hover && hasPower)
+        {
+            HoverStep(thr, braking, topMs);
+            foreach (var w in wheels)
+            {
+                if (w.joint == null) continue;
+                JointMotor fm = w.joint.motor; fm.force = 0f; fm.targetVelocity = 0f; w.joint.motor = fm;
+            }
+            return;
+        }
 
         // 麥克納姆輪：方向鍵直接左右橫移（車頭不轉）
         if (tireStrafe && mainChunk != null && Mathf.Abs(inSteer) > 0.01f)
@@ -753,7 +1235,7 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
             else if (hasPower && IsDriving(w) && Mathf.Abs(thr) > 0.01f)
             {
                 m.force = torquePerWheel * Mathf.Abs(thr);
-                m.targetVelocity = thr * topSpeed * forwardSign;
+                m.targetVelocity = thr * topSpeed * eSp * forwardSign;
             }
             else
             {

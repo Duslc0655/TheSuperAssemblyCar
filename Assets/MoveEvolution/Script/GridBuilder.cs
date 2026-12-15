@@ -184,7 +184,7 @@ public class GridBuilder : MonoBehaviour
         if (testDriving) { ghost.SetActive(false); HidePadCursor(); return; }
 
         // 轉向：Q／手把 Y，一個鍵輪流換：平放 → 前後立 → 左右立（只有車身零件：薄板）
-        // （數字鍵 1／3 現在是換類別，不再用數字鍵選零件）
+        // （數字鍵 1／3 現在是換分頁，不再用數字鍵選零件）
         if (!typing && PartCatalog.All[selected].rotatable && padCanPlace)
         {
             int before = slabAxis;
@@ -207,9 +207,9 @@ public class GridBuilder : MonoBehaviour
             return;
         }
 
-        // E：拆除滑鼠指著的零件（右鍵現在是「返回」）
+        // 右鍵（或 E）：拆除滑鼠指著的零件
         Vector3Int target;
-        if (!typing && GameInput.PadRemovePressed && cells.TryGetValue(hit.collider.gameObject, out target))
+        if (!typing && (mouse.rightButton.wasPressedThisFrame || GameInput.PadRemovePressed) && cells.TryGetValue(hit.collider.gameObject, out target))
         {
             RemoveBlock(target);
             return;
@@ -253,19 +253,117 @@ public class GridBuilder : MonoBehaviour
     {
         PartDef def = PartCatalog.All[selected];
         string blocked = null;
+        if (def.type != PartType.Chassis && CurrentChassis == null) { hint = NoBaseMessage; return; }   // 沒有底座不能開始組裝
         if (placeCheck != null)
             foreach (var c in PartDef.Cells(anchor, size)) { blocked = placeCheck(c, def); if (blocked != null) break; }
+        if (blocked == null) blocked = JetRule(anchor, size, def);
+        if (blocked == null) blocked = SupportRule(anchor, size, def);
+        if (blocked == null) blocked = EngineKindRule(def);
         if (blocked != null)
             hint = blocked;
         else if (!PlayerProgress.IsUnlocked(def))
             hint = def.displayName + " 還沒解鎖（" + def.unlockCost + " 點）";
         else if (def.maxPerCar > 0 && CountOf(def.type) >= def.maxPerCar)
             hint = def.displayName + " 一台車最多 " + def.maxPerCar + " 個";
+        else if (!LoadFits(def.load - def.loadCapacity))
+            hint = LoadShortMessage();
         else
         {
             PlaceBlock(anchor, def, CurrentRot());
             hint = "";
         }
+    }
+
+    public const string NoBaseMessage = "還沒有底座：先在「車體 》基底」選一個底座，才能開始組裝";
+
+    /// <summary>多用 delta 負荷裝得下嗎（看現在主體撐得住多少）。</summary>
+    public bool LoadFits(float delta)
+    {
+        if (delta <= 0.0001f) return true;
+        var st = CurrentStats();
+        return st.load + delta <= st.loadCapacity + 0.001f;
+    }
+
+    /// <summary>負荷不夠時的提示：叫玩家加主體（主體到訂單上限就叫他拿掉東西）。</summary>
+    public string LoadShortMessage()
+    {
+        int lim = bodyLimit != null ? bodyLimit() : 0;
+        if (lim > 0 && CountOf(PartType.Body) >= lim) return "負荷不夠！主體已到上限，先拆掉別的零件";
+        return "負荷不夠！增加主體，提升負荷";
+    }
+
+    /// <summary>引擎、座椅、載物籃：可以放好幾個，但一台車只能用同一種（換別種要先拆掉）。</summary>
+    string EngineKindRule(PartDef def)
+    {
+        if (def == null || !(def.type == PartType.Engine || def.type == PartType.Interior || def.type == PartType.CargoBox)) return null;
+        string what = def.type == PartType.Engine ? "引擎" : def.type == PartType.Interior ? "座椅" : "載物籃";
+        foreach (var g in blocks.Values)
+        {
+            var d = g.GetComponent<BlockInfo>().def;
+            if (d.type == def.type && d.PartKey != def.PartKey)
+                return "一台車只能用一種" + what + "（車上已經是" + d.displayName + "）：要換就先把它拆掉";
+        }
+        return null;
+    }
+
+    static bool IsSupport(GameObject g)
+    {
+        var d = g != null ? g.GetComponent<BlockInfo>().def : null;
+        return d != null && (d.IsBodyLike || d.type == PartType.Chassis);
+    }
+
+    /// <summary>
+    /// 擺放規則：主體（主體、薄板）要連著其他主體或底座；其他配件要整個放在主體、薄板或底座上面（不能懸空、不能疊在配件上）。
+    /// 底座、輪子由「基底」自動放，不檢查。
+    /// </summary>
+    string SupportRule(Vector3Int anchor, Vector3Int size, PartDef def)
+    {
+        if (def == null || def.type == PartType.Chassis || def.IsWheel) return null;
+        if (def.IsBodyLike)
+        {
+            bool any = false;
+            foreach (var g in blocks.Values) if (IsSupport(g)) { any = true; break; }
+            if (!any) return null;   // 車上還什麼都沒有：第一塊隨便放
+            Vector3Int[] dirs = { Vector3Int.right, Vector3Int.left, Vector3Int.up, Vector3Int.down, new Vector3Int(0, 0, 1), new Vector3Int(0, 0, -1) };
+            foreach (var c in PartDef.Cells(anchor, size))
+                foreach (var d in dirs)
+                {
+                    GameObject n;
+                    if (occ.TryGetValue(c + d, out n) && IsSupport(n)) return null;
+                }
+            return def.displayName + "要連著其他主體或底座";
+        }
+        var chs = CurrentChassis;
+        if (chs != null && chs.IsTwoWheel) return null;   // 機車：照原本的載貨區（綠框）規則，側邊掛籃不用墊在底下
+        for (int x = 0; x < size.x; x++)
+            for (int z = 0; z < size.z; z++)
+            {
+                GameObject n;
+                var below = new Vector3Int(anchor.x + x, anchor.y - 1, anchor.z + z);
+                if (!occ.TryGetValue(below, out n) || !IsSupport(n))
+                    return def.displayName + "要整個放在主體、薄板或底座上面";
+            }
+        return null;
+    }
+
+    /// <summary>噴射引擎：噴嘴朝後，正後方（同樣的左右、高低範圍，z 比較小）一定要留空。</summary>
+    string JetRule(Vector3Int anchor, Vector3Int size, PartDef def)
+    {
+        bool isJet = def != null && def.engineId == "Jet";
+        foreach (var kv in blocks)
+        {
+            if (kv.Value == null) continue;
+            var bi = kv.Value.GetComponent<BlockInfo>();
+            if (bi == null || bi.def == null) continue;
+            if (isJet && SameColumns(bi.cell, bi.size, anchor, size) && bi.cell.z < anchor.z) return "噴射引擎的正後方要留空";
+            if (bi.def.engineId == "Jet" && SameColumns(anchor, size, bi.cell, bi.size) && anchor.z < bi.cell.z) return "這裡在噴射引擎正後方，要留空";
+        }
+        return null;
+    }
+
+    static bool SameColumns(Vector3Int a, Vector3Int asz, Vector3Int b, Vector3Int bsz)
+    {
+        return a.x < b.x + bsz.x && b.x < a.x + asz.x && a.y < b.y + bsz.y && b.y < a.y + asz.y;
     }
 
     // ───────────────────────── 手把：3D 格子游標 ─────────────────────────
@@ -275,6 +373,18 @@ public class GridBuilder : MonoBehaviour
     Vector3Int padCell;
     /// <summary>AssemblyHud 每格設定：手把 A 能不能放零件（選到的是零件）、X 能不能拿掉（配備分頁的 X 是降級）。</summary>
     public bool padCanPlace = true, padCanRemove = true;
+    /// <summary>AssemblyHud 用：拆除鍵是短按（放開時才算），拆掉游標那一格。</summary>
+    [System.NonSerialized] public bool padRemoveRequest;
+
+    /// <summary>拆掉車上所有這一類的零件（長按拆除鍵）。回傳拆了幾個。</summary>
+    public int RemoveAllOfType(PartType t)
+    {
+        if (testDriving) return 0;
+        var list = new List<Vector3Int>();
+        foreach (var kv in blocks) if (kv.Value != null && kv.Value.GetComponent<BlockInfo>().def.type == t) list.Add(kv.Key);
+        foreach (var a in list) RemoveBlock(a);
+        return list.Count;
+    }
     bool padInit, moveHeld, liftHeld;
     float moveNext, liftNext;
     Transform padRoot;
@@ -348,10 +458,11 @@ public class GridBuilder : MonoBehaviour
         if (GameInput.PadPlacePressed && padCanPlace)
         {
             if (free) TryPlace(anchor, size);
-            else hint = under != null ? "這裡有零件了（X 拿掉，或 RT 往上一層）" : "這裡放不下";
+            else hint = under != null ? "這裡有零件了（拆除鍵拿掉，或往上一層）" : "這裡放不下";
         }
-        else if (GameInput.PadRemovePressed && padCanRemove)
+        else if ((GameInput.PadRemovePressed && padCanRemove) || padRemoveRequest)
         {
+            padRemoveRequest = false;
             if (under != null) RemoveBlock(cells[under]);
             else hint = "游標這一格是空的";
         }
@@ -668,6 +779,9 @@ public class GridBuilder : MonoBehaviour
         foreach (var kv in blocks)
             if (kv.Value.GetComponent<BlockInfo>().def.IsWheel) wheels.Add(kv.Key);
         if (wheels.Count == 0) { hint = "車上還沒有輪子：先在「車體 → 主體」選一個底盤"; return false; }
+        float tdelta = 0f;
+        foreach (var a in wheels) tdelta += t.Part.load - blocks[a].GetComponent<BlockInfo>().def.load;
+        if (!LoadFits(tdelta)) { hint = LoadShortMessage(); return false; }
         foreach (var a in wheels) RemoveBlock(a);
         foreach (var a in wheels) PlaceBlock(a, t.Part, Quaternion.identity);
         tirePicked = true;
@@ -692,6 +806,14 @@ public class GridBuilder : MonoBehaviour
         var defs = new List<PartDef>();
         foreach (var b in blocks.Values) defs.Add(b.GetComponent<BlockInfo>().def);
         defs.AddRange(EquipmentCatalog.Defs(equip));   // 固定配件也算性能、負荷
+        // 材質：每塊主體、薄板提供的負荷上限要乘倍率（裝甲 1.5 倍、果凍一半）
+        float mul = EquipmentCatalog.MatCapacityMul[EquipmentCatalog.MatOf(equip)];
+        if (mul != 1f)
+        {
+            float cap = 0f;
+            foreach (var b in blocks.Values) { var d = b.GetComponent<BlockInfo>().def; if (d.IsBodyLike) cap += d.loadCapacity; }
+            defs.Add(new PartDef { type = PartType.Special, displayName = "材質", loadCapacity = cap * (mul - 1f) });
+        }
         return VehicleStats.From(defs);
     }
 

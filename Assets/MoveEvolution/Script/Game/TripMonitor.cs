@@ -21,6 +21,7 @@ public class TripMonitor : MonoBehaviour
         public float peakG;
         public float wetSeconds;
         public float hurt;       // 受傷程度 0–100（急煞、撞擊；裝安全氣囊減半）
+        public string seatKind;  // 坐的是哪種椅子（null 車用椅、Seat_Sofa、Seat_Plastic、Seat_Eject）
     }
 
     public class Load
@@ -29,6 +30,7 @@ public class TripMonitor : MonoBehaviour
         public float integrity = 100f;
         public bool covered, secured;
         public Transform box;
+        public string boxKind;   // 放在哪種載物欄（null 木板籃、Cargo_Safe、Cargo_Dimension、Cargo_Piggy）
         public GameObject visual;
         public float lossBump, lossBrake, lossRain;
         public float peakG;
@@ -63,7 +65,14 @@ public class TripMonitor : MonoBehaviour
     const float SevereMul = 2.2f;   // 超過耐受幾倍才會被甩出去（繫著安全帶）
     static Equipment Equip => TestDriveSession.Blueprint != null && TestDriveSession.Blueprint.equip != null ? TestDriveSession.Blueprint.equip : new Equipment();
 
-    static PhysicsMaterial bodyMat;   // 被甩出去的乘客：有摩擦、幾乎不彈，倒下去就躺著
+    static PhysicsMaterial bodyMat;
+    bool ejectFired;
+
+    /// <summary>小豬撲滿平安送到：每一隻多給的點數。</summary>
+    public int PiggyBonus
+    {
+        get { int n = 0; foreach (var l in loads) if (l.boxKind == "Cargo_Piggy" && l.integrity > 0f) n++; return n * 15; }
+    }   // 被甩出去的乘客：有摩擦、幾乎不彈，倒下去就躺著
 
     public void Setup(LevelRunner lv)
     {
@@ -89,9 +98,17 @@ public class TripMonitor : MonoBehaviour
             for (int k = 0; k < bi.def.seats; k++)
             {
                 var mk = FindDeep(bi.transform, "SeatMarker_" + k);
-                if (mk == null && k > 0) break;
+                bool multiSeat = bi.def.type == PartType.Interior && bi.def.seats > 1;   // 沙發：沒有標記就左右排開
+                if (mk == null && k > 0 && !multiSeat) break;
                 Transform st = bi.transform;
-                if (mk != null)
+                if (mk == null && multiSeat)
+                {
+                    st = new GameObject("SeatAnchor_" + k).transform;
+                    st.SetParent(bi.transform, false);
+                    float off = (k - (bi.def.seats - 1) * 0.5f) * level.CellSize;
+                    st.SetPositionAndRotation(bi.transform.position + bi.transform.right * off, bi.transform.rotation);
+                }
+                else if (mk != null)
                 {
                     // 標記在模型裡，模型被縮成格子大小（城市 0.25 倍）；乘客直接掛在標記下會跟著縮小。
                     // 改在零件本體（縮放 1）底下放一個錨點，位置對齊標記
@@ -103,6 +120,10 @@ public class TripMonitor : MonoBehaviour
                 seatOwner.Add(bi);
             }
         boxes.Sort((a, b) => b.cell.z.CompareTo(a.cell.z));
+        // 一個載物欄可以放好幾件（次元箱：全部都裝得下）
+        var slots = new List<BlockInfo>();
+        foreach (var bi in boxes) for (int k = 0; k < Mathf.Min(bi.def.cargoSlots, 30); k++) slots.Add(bi);
+        boxes = slots;
 
         for (int i = 0; i < c.passengers.Count; i++)
         {
@@ -110,6 +131,7 @@ public class TripMonitor : MonoBehaviour
             if (i < seatT.Count)
             {
                 r.seat = seatT[i];
+                r.seatKind = seatOwner[i].def.variant;
                 r.covered = VehicleProfile.HasRoofAbove(map, seatOwner[i].cell);
                 r.visual = MakePassenger(r.seat, r.spec);
             }
@@ -121,10 +143,13 @@ public class TripMonitor : MonoBehaviour
             if (i < boxes.Count)
             {
                 l.box = boxes[i].transform;
-                l.covered = VehicleProfile.HasRoofAbove(map, boxes[i].cell);
-                l.secured = Equip.secure > 0;   // 「固定」配備
+                l.boxKind = boxes[i].def.variant;
+                bool closed = l.boxKind == "Cargo_Safe" || l.boxKind == "Cargo_Dimension";   // 關起來的箱子：不淋雨、不會掉
+                l.covered = closed || VehicleProfile.HasRoofAbove(map, boxes[i].cell);
+                l.secured = closed || Equip.secure > 0;   // 「固定」配備
                 l.visual = MakeCargo(l.box, l.spec);
-                AttachMass(l);
+                if (closed) l.visual.SetActive(false);   // 鎖在箱子裡／在異次元裡，看不到
+                if (l.boxKind != "Cargo_Dimension") AttachMass(l);   // 次元箱：貨物在異次元，沒有重量
             }
             loads.Add(l);
         }
@@ -183,7 +208,13 @@ public class TripMonitor : MonoBehaviour
 
     void FixedUpdate()
     {
-        if (level == null || level.Finished) return;
+        if (level == null) return;
+        if (level.Finished)
+        {
+            // 彈射椅：任務失敗時把乘客彈上天
+            if (!ejectFired && !level.Success) { ejectFired = true; FireEjectSeats(); }
+            return;
+        }
         var car = level.Car;
         var rb = car != null ? car.MainBody : null;
         if (rb == null) { level.Finish(false, FailKind.CarBroken, "車子撞散了，找不到主車體"); return; }
@@ -213,6 +244,7 @@ public class TripMonitor : MonoBehaviour
         HorizontalG = Mathf.Sqrt(ax * ax + az * az) / 9.81f;
         VerticalG = Mathf.Abs(ay) / 9.81f;
         float gs = level.Profile.GScale;
+        if (Equip.suspType == 3) gs = 0f;   // 力場懸吊：上下的衝擊（落地、坑洞）完全不會傳到乘客
         float vert = VerticalG * gs;
         PassengerG = Mathf.Sqrt(HorizontalG * HorizontalG + vert * vert);
         float sx = Vector3.Dot(accSlow, t.right), sz = Vector3.Dot(accSlow, t.forward), sy = Vector3.Dot(accSlow, t.up);
@@ -267,10 +299,11 @@ public class TripMonitor : MonoBehaviour
             }
             r.comfort = Mathf.Max(0f, r.comfort);
             // 乘客都有繫安全帶：一般的急煞、撞擊是「受傷」；只有非常嚴重（耐受的 2.2 倍以上）才會整個人飛出去
-            if (r.seat != null && PassengerGSlow > r.spec.ejectG * SevereMul)
+            float sev = r.seatKind == "Seat_Plastic" ? 1.4f : SevereMul;   // 塑料椅：比較容易被甩出去
+            if (r.seat != null && PassengerGSlow > r.spec.ejectG * sev)
             {
                 ThrowPassenger(r.visual);
-                level.Finish(false, FailKind.PassengerEjected, r.spec.name + " 承受 " + PassengerGSlow.ToString("0.00") + " G（耐受 " + r.spec.ejectG.ToString("0.0") + " G 的 " + SevereMul.ToString("0.#") + " 倍以上），連安全帶都拉不住，飛出車外");
+                level.Finish(false, FailKind.PassengerEjected, r.spec.name + " 承受 " + PassengerGSlow.ToString("0.00") + " G（耐受 " + r.spec.ejectG.ToString("0.0") + " G 的 " + sev.ToString("0.#") + " 倍以上）" + (r.seatKind == "Seat_Plastic" ? "，塑料椅整張翻掉" : "，連安全帶都拉不住") + "，飛出車外");
                 return;
             }
             if (r.seat != null && PassengerGSlow > r.spec.ejectG)
@@ -294,6 +327,26 @@ public class TripMonitor : MonoBehaviour
         {
             float gc = Mathf.Sqrt(HorizontalG * 0.6f * HorizontalG * 0.6f + vert * vert);
             l.peakG = Mathf.Max(l.peakG, gc);
+            if (l.boxKind == "Cargo_Piggy" && l.box != null && gc > 1.6f)
+            {
+                // 小豬撲滿撞破：貨物跟著沒了
+                l.integrity = 0f;
+                if (l.visual != null) Throw(l.visual);
+                level.Finish(false, FailKind.CargoLost, "撞太大力（" + gc.ToString("0.0") + " G），小豬撲滿破掉了，" + l.spec.name + " 跟著飛出去");
+                return;
+            }
+            if (l.boxKind == "Cargo_Dimension")
+            {
+                // 次元箱：不怕震、不怕雨，但在異次元裡放越久壞越多
+                l.integrity -= 0.6f * dt; l.lossBump += 0.6f * dt;
+                if (l.integrity <= 0f)
+                {
+                    level.Finish(false, FailKind.CargoBroken, l.spec.name + " 在次元箱裡放太久，壞掉了");
+                    return;
+                }
+                continue;
+            }
+            if (l.boxKind == "Cargo_Safe") continue;   // 保險箱：不會壞、不會掉、不怕雨
             if (gc > l.spec.fragileG)
             {
                 float loss = (gc - l.spec.fragileG) * 200f * dt;
@@ -352,6 +405,21 @@ public class TripMonitor : MonoBehaviour
             if (h is WindHazard && h.CarInside) return "wind";
         if (HorizontalG > 0.3f) return "turn";
         return "other";
+    }
+
+    // 彈射椅：失敗時乘客連人帶椅往上噴（沒被甩出去的才噴）
+    void FireEjectSeats()
+    {
+        foreach (var r in riders)
+        {
+            if (r.seatKind != "Seat_Eject" || r.visual == null || r.visual.GetComponent<Rigidbody>() != null) continue;
+            ThrowPassenger(r.visual);
+            var rb = r.visual.GetComponent<Rigidbody>();
+            if (rb == null) continue;
+            float s = level.CellSize / 0.5f;
+            rb.linearVelocity += Vector3.up * 22f * Mathf.Sqrt(Mathf.Max(0.25f, s)) + Random.insideUnitSphere * 2f;
+            rb.angularVelocity = Random.insideUnitSphere * 12f;
+        }
     }
 
     // 貨物：方塊碰撞體剛好就是貨物的形狀

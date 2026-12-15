@@ -152,6 +152,10 @@ public static class CarLibrary
         if (ch != null) return ch;
         var tr = TireCatalog.FindPart(typeName);      // 輪胎：Tire_Slick……
         if (tr != null) return tr;
+        var en = EngineCatalog.FindPart(typeName);    // 引擎：Engine_Jet……（舊的「Engine」＝下面找到的汽油引擎）
+        if (en != null) return en;
+        foreach (var d in PartCatalog.All)
+            if (d.PartKey == typeName) return d;   // 座椅、載物欄的變化款：Seat_Sofa、Cargo_Safe……
         foreach (var d in PartCatalog.All)
             if (d.type.ToString() == typeName) return d;
         return null;

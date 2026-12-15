@@ -85,7 +85,7 @@ public class GamepadNav : MonoBehaviour
         mousePrompts.root.sizeDelta = Vector2.zero;
         mousePrompts.root.anchoredPosition = new Vector2(-40f, 40f);
         mousePrompts.Set(new List<PadPrompts.Item> {
-            new PadPrompts.Item("確定", PadBtn.MouseL), new PadPrompts.Item("返回", PadBtn.MouseR), new PadPrompts.Item("選擇", PadBtn.Arrows) });
+            new PadPrompts.Item("確定", new[] { "空白鍵" }), new PadPrompts.Item("返回", new[] { "Esc" }), new PadPrompts.Item("選擇", PadBtn.Arrows) });
     }
 
     void OnDestroy() { if (Instance == this) Instance = null; }
@@ -120,6 +120,13 @@ public class GamepadNav : MonoBehaviour
             sel = PickDefault();
             es.SetSelectedGameObject(sel);
         }
+        // 空白鍵＝確定（uGUI 內建的 Submit 只有 Enter／手把 A）
+        var kbd = Keyboard.current;
+        if (sel != null && kbd != null && kbd.spaceKey.wasPressedThisFrame && !BuildMode)
+        {
+            var btn = sel.GetComponent<Button>();
+            if (btn != null && btn.IsInteractable()) btn.onClick.Invoke();
+        }
     }
 
     // ───────── 手把／鍵鼠 切換 ─────────
@@ -140,9 +147,10 @@ public class GamepadNav : MonoBehaviour
         else if (keyOther && PadMode) PadMode = false;              // 手把模式下按了別的鍵：提示換成鍵鼠的
 
         // 手把／鍵盤操作時藏系統游標
+        // 每一格都設一次：別的東西（編輯器、切視窗）把游標叫出來時也會再藏回去
         bool hide = CursorMode;
-        if (hide && Cursor.visible) { Cursor.visible = false; hidCursor = true; }
-        else if (!hide && hidCursor) { Cursor.visible = true; hidCursor = false; }
+        if (hide) { if (Cursor.visible) Cursor.visible = false; hidCursor = true; }
+        else if (hidCursor) { Cursor.visible = true; hidCursor = false; }
     }
 
     static bool PadTouched(Gamepad gp)

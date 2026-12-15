@@ -11,12 +11,27 @@ using UnityEngine;
 [System.Serializable]
 public class Equipment
 {
-    public int steer;     // 操縱 0–3：靈活、穩定、方向盤轉得比較多
-    public int susp;      // 懸吊 0–3：舒適、顛簸傳進車內比較少
+    public int steer;     // （舊）操縱等級：已改成方向盤 wheel，不再使用
+    public int wheel;     // 方向盤：0 汽車 1 卡車 2 賽車 3 水晶球 4 街機搖桿（WheelNames）
+    public int wing;      // 尾翼：0 不裝 1 擾流板 2 大尾翼 3 流彩大尾翼 4 風箏（WingNames）
+    public int guard;     // 保險桿：0 不裝 1 防刮桿 2 防撞鋼管 3 鏟雪板 4 雷射 5 橡皮鴨鴨（GuardNames）
+    public int susp;      // （舊）懸吊等級：已改成 suspType，不再使用
+    public int suspType;  // 懸吊：0 家用車 1 賽道 2 越野 3 力場 4 果凍（SuspNames）
+    public int material;  // 車體材質：0 鋼板 1 木板 2 防彈裝甲 3 奈米癒合 4 果凍 5 玻璃（MatNames）。整台車的主體、薄板都用這一種
     public int secure;    // 固定 0–2：1 = 急煞時貨物不會飛出去；2 = 貨物也比較不怕震
     public bool lights, wiper, spoiler, snorkel, bumper, horn, airbag;
 
     public Equipment Clone() { return (Equipment)MemberwiseClone(); }
+
+    /// <summary>舊存檔：勾選的尾翼／保險桿 → 大尾翼／防撞鋼管。</summary>
+    public void Upgrade()
+    {
+        if (spoiler && wing == 0) wing = 2;
+        if (bumper && guard == 0) guard = 2;
+        spoiler = wing > 0;
+        bumper = guard > 0;
+        susp = 0;   // 舊的懸吊等級不再算（改用 suspType）
+    }
 }
 
 public static class EquipmentCatalog
@@ -32,6 +47,97 @@ public static class EquipmentCatalog
         "Lv1：急煞時貨物不會飛出去　Lv2：貨物也比較不怕震",
     };
     public static readonly UiIcon[] BigIcons = { UiIcon.Car, UiIcon.FaceHappy, UiIcon.Cargo };
+
+    // ── 方向盤（配件 》方向盤）：一台車一個 ──
+    public static readonly string[] WheelNames = { "汽車方向盤", "卡車方向盤", "賽車方向盤", "水晶球方向盤", "街機搖桿" };
+    public static readonly string[] WheelIntro =
+    {
+        "一般汽車的方向盤。", "又大又重的卡車方向盤。", "小小的賽車方向盤，轉一點就轉很多。",
+        "一顆會發光的水晶球，看起來很厲害。", "遊樂場拆下來的街機搖桿。",
+    };
+    public static readonly string[] WheelUse =
+    {
+        "什麼都普通，初始就有。",
+        "轉得慢、轉不多，但很穩。（靈活 −1、穩定 +2）",
+        "轉向角大、反應快，高速也轉得動；容易甩尾。（靈活 +2、穩定 −1）",
+        "左右顛倒：往左打變右轉、往右打變左轉。（靈活 +1、舒適 −1）",
+        "按左／右：車頭立刻轉 90 度；按下：直接迴轉 180 度。乘客很容易被甩飛。（靈活 +3、穩定 −2、舒適 −2）",
+    };
+    public static readonly float[] WheelLoad = { 0f, 1f, 1f, 0.5f, 1.5f };
+    static readonly float[] WheelAgility = { 0f, -1f, 2f, 1f, 3f };
+    static readonly float[] WheelStability = { 0f, 2f, -1f, 0f, -2f };
+    static readonly float[] WheelComfort = { 0f, 0f, 0f, -1f, -2f };
+
+    // ── 材質（車體 》材質）：整台車的主體、薄板一起換；形狀不變，只換樣子和數值 ──
+    public static readonly string[] MatNames = { "鋼板", "木板", "防彈裝甲", "奈米癒合", "果凍", "玻璃" };
+    public static readonly string[] MatIntro =
+    {
+        "一般的鋼板車身。", "木板釘成的車身。", "坦克等級的厚裝甲。", "會自己長回來的奈米金屬。", "整台車都是果凍做的。", "整台車都是玻璃做的。",
+    };
+    public static readonly string[] MatUse =
+    {
+        "什麼都普通，初始就有。",
+        "很輕，跑得快一點；但很不耐撞，一撞就碎成木片。（速度 +0.5、穩定 −0.5）",
+        "幾乎撞不壞，每塊主體多撐 50% 負荷；但超級重，跑不快。（速度 −1、穩定 +1）",
+        "撞掉的主體、薄板過幾秒會自己飛回來黏好。",
+        "撞到東西會彈開，車身一直 Q 彈晃動；每塊主體只撐一半負荷。（舒適 +1、穩定 −1）",
+        "透明，看得到裡面的乘客和貨物；很脆，一撞就碎。",
+    };
+    public static readonly float[] MatLoad = { 0f, 0f, 0f, 0f, 0f, 0f };
+    public static readonly float[] MatCapacityMul = { 1f, 1f, 1.5f, 1f, 0.5f, 1f };   // 每塊主體提供的負荷上限倍率
+    public static readonly float[] MatMassMul = { 1f, 0.5f, 2.5f, 1f, 0.6f, 1f };
+    public static readonly float[] MatStrengthMul = { 1f, 0.45f, 4f, 1f, 0.8f, 0.35f };
+    static readonly float[] MatSpeed = { 0f, 0.5f, -1f, 0f, 0f, 0f };
+    static readonly float[] MatStability = { 0f, -0.5f, 1f, 0f, -1f, 0f };
+    static readonly float[] MatComfort = { 0f, 0f, 0f, 0f, 1f, 0f };
+    public static int MatOf(Equipment e) { return e == null ? 0 : Mathf.Clamp(e.material, 0, MatNames.Length - 1); }
+
+    // ── 懸吊（配件 》懸吊）：一台車一組 ──
+    public static readonly string[] SuspNames = { "家用車懸吊", "賽道懸吊", "越野懸吊", "力場懸吊", "果凍懸吊" };
+    public static readonly string[] SuspIntro =
+    {
+        "一般家用車的彈簧避震。", "又硬又短的賽道避震，車身壓得很低。", "長行程的越野避震，車身墊得很高。",
+        "用力場托住車身的未來科技。", "整台車變得像果凍一樣 Q 彈。",
+    };
+    public static readonly string[] SuspUse =
+    {
+        "什麼都普通，初始就有。",
+        "重心低、過彎很穩；但坑洞的顛簸全部傳進車內。（穩定 +2、舒適 −1）",
+        "坑洞、台階都吃得掉；重心變高比較容易翻。（穩定 −1、舒適 +1）",
+        "從高處掉下來不會摔壞，乘客也不會受傷。（穩定 +1、舒適 +1，很重）",
+        "落地、撞到東西會一直彈，車身晃來晃去。（穩定 −2、舒適 +2）",
+    };
+    public static readonly float[] SuspLoad = { 0f, 1f, 1.5f, 2f, 1f };
+    static readonly float[] SuspStability = { 0f, 2f, -1f, 1f, -2f };
+    static readonly float[] SuspComfort = { 0f, -1f, 1f, 1f, 2f };
+    static readonly float[] SuspValue = { 0f, -0.5f, 1.5f, 1f, 2f };   // 避震值：越高顛簸傳進車內越少
+    public static float SuspensionOf(Equipment e) { return e == null ? 0f : SuspValue[Mathf.Clamp(e.suspType, 0, SuspValue.Length - 1)]; }
+
+    // ── 尾翼、保險桿（配備）：一台車一個，0 = 不裝 ──
+    public static readonly string[] WingNames = { "不裝尾翼", "擾流板", "大尾翼", "流彩大尾翼", "風箏" };
+    public static readonly string[] WingIntro = { "車尾什麼都不裝。", "車尾一片小小的擾流板。", "車尾架高的大尾翼。", "會發光的大尾翼。", "車尾綁一個大風箏。" };
+    public static readonly string[] WingUse =
+    {
+        "不佔負荷。", "受風面積 −10%、穩定 +0.5。", "受風面積 −25%、穩定 +1，強風比較不會被吹翻。",
+        "跟大尾翼一樣；開快的時候車尾拖出一道彩虹光尾。",
+        "開越快風箏拉越大力，車尾會被拉起來，開太快整台車可能飄起來。（穩定 −1，受風面積 +30%）",
+    };
+    public static readonly float[] WingLoad = { 0f, 0.5f, 1f, 1f, 0.5f };
+    static readonly float[] WingStability = { 0f, 0.5f, 1f, 1f, -1f };
+    public static readonly string[] GuardNames = { "不裝保險桿", "防刮桿", "防撞鋼管", "鏟雪板", "雷射", "橡皮鴨鴨" };
+    public static readonly string[] GuardIntro =
+    {
+        "車頭車尾什麼都不裝。", "薄薄一條橡膠防刮條。", "又粗又重的鍍鉻鋼管保險桿。",
+        "車頭裝一片黃色的大鏟子。", "車頭一道紅色雷射光。", "車頭排一排黃色橡皮小鴨。",
+    };
+    public static readonly string[] GuardUse =
+    {
+        "不佔負荷。", "很輕，耐撞 +10%。", "耐撞 +25%。",
+        "很重；正前方撞到的車子、油桶會被鏟開推走，車頭不會撞壞。",
+        "正前方碰到的車子、油桶會被切成兩半（機車只會被撞倒）。",
+        "正前方撞到東西會「嘎」一聲彈開，車頭不會撞壞。",
+    };
+    public static readonly float[] GuardLoad = { 0f, 0.5f, 1f, 2.5f, 2f, 0.5f };
 
     // ── 小的（勾選）──
     public static readonly string[] SmallNames = { "大燈", "雨刷", "尾翼", "涉水管", "保險桿", "喇叭", "安全氣囊" };
@@ -87,8 +193,12 @@ public static class EquipmentCatalog
     {
         if (e == null) return 0f;
         float s = 0f;
-        for (int i = 0; i < BigNames.Length; i++) s += GetBig(e, i) * BigLoad[i];
-        for (int i = 0; i < SmallNames.Length; i++) if (GetSmall(e, i)) s += SmallLoad[i];
+        s += GetBig(e, 2) * BigLoad[2];   // 固定（操縱改成方向盤、懸吊改成 suspType）
+        s += SuspLoad[Mathf.Clamp(e.suspType, 0, SuspLoad.Length - 1)];
+        for (int i = 0; i < SmallNames.Length; i++) if (i != 2 && i != 4 && GetSmall(e, i)) s += SmallLoad[i];   // 尾翼、保險桿另外算
+        s += WheelLoad[Mathf.Clamp(e.wheel, 0, WheelLoad.Length - 1)];
+        s += WingLoad[Mathf.Clamp(e.wing, 0, WingLoad.Length - 1)];
+        s += GuardLoad[Mathf.Clamp(e.guard, 0, GuardLoad.Length - 1)];
         return s;
     }
 
@@ -99,24 +209,50 @@ public static class EquipmentCatalog
     {
         var list = new List<PartDef>();
         if (e == null) return list;
-        if (e.steer > 0) list.Add(new PartDef { type = PartType.Special, displayName = "操縱 Lv" + e.steer, agility = e.steer, stability = e.steer, load = e.steer * BigLoad[0] });
-        if (e.susp > 0) list.Add(new PartDef { type = PartType.Special, displayName = "懸吊 Lv" + e.susp, stability = e.susp, comfort = e.susp, load = e.susp * BigLoad[1], suspension = e.susp });
+        int wh = Mathf.Clamp(e.wheel, 0, WheelNames.Length - 1);
+        if (wh > 0) list.Add(new PartDef { type = PartType.Special, displayName = WheelNames[wh], agility = WheelAgility[wh], stability = WheelStability[wh], comfort = WheelComfort[wh], load = WheelLoad[wh] });
+        int wg = Mathf.Clamp(e.wing, 0, WingNames.Length - 1);
+        if (wg > 0) list.Add(new PartDef { type = PartType.Special, displayName = WingNames[wg], stability = WingStability[wg], load = WingLoad[wg] });
+        int gd = Mathf.Clamp(e.guard, 0, GuardNames.Length - 1);
+        if (gd > 0) list.Add(new PartDef { type = PartType.Special, displayName = GuardNames[gd], load = GuardLoad[gd] });
+        int sp = Mathf.Clamp(e.suspType, 0, SuspNames.Length - 1);
+        if (sp > 0) list.Add(new PartDef { type = PartType.Special, displayName = SuspNames[sp], stability = SuspStability[sp], comfort = SuspComfort[sp], load = SuspLoad[sp] });
+        int mt = MatOf(e);
+        if (mt > 0) list.Add(new PartDef { type = PartType.Special, displayName = MatNames[mt], speed = MatSpeed[mt], stability = MatStability[mt], comfort = MatComfort[mt] });
         if (e.secure > 0) list.Add(new PartDef { type = PartType.Special, displayName = "固定 Lv" + e.secure, load = e.secure * BigLoad[2] });
         for (int i = 0; i < SmallNames.Length; i++)
         {
-            if (!GetSmall(e, i)) continue;
-            var d = new PartDef { type = PartType.Special, displayName = SmallNames[i], load = SmallLoad[i] };
-            if (i == 2) d.stability = 1f;   // 尾翼
-            list.Add(d);
+            if (i == 2 || i == 4 || !GetSmall(e, i)) continue;   // 尾翼、保險桿在上面
+            list.Add(new PartDef { type = PartType.Special, displayName = SmallNames[i], load = SmallLoad[i] });
         }
         return list;
     }
 
-    /// <summary>開車手感：操縱等級決定方向盤最多轉幾度；保險桿讓車子比較耐撞。</summary>
+    /// <summary>開車手感：方向盤決定轉角、反應、左右顛倒、街機瞬間轉向；保險桿讓車子比較耐撞。</summary>
     public static void ApplyToDriver(VehicleDriver d, Equipment e)
     {
         if (d == null || e == null) return;
-        d.maxSteerAngle = 24f + 4f * e.steer;   // Lv0 24°、Lv1 28°、Lv2 32°、Lv3 36°
-        if (e.bumper) d.strengthMultiplier *= 1.25f;
+        e.Upgrade();
+        switch (Mathf.Clamp(e.wheel, 0, WheelNames.Length - 1))
+        {
+            case 1: d.maxSteerAngle = 20f; d.highSpeedSteerFactor = 0.5f; d.steerSpring = 90f; break;    // 卡車：轉得慢、轉不多
+            case 2: d.maxSteerAngle = 36f; d.highSpeedSteerFactor = 0.55f; d.steerSpring = 320f; break;  // 賽車：轉得多、反應快
+            case 3: d.maxSteerAngle = 30f; d.invertSteer = true; break;                                   // 水晶球：左右顛倒
+            case 4: d.maxSteerAngle = 28f; d.arcadeSteer = true; break;                                   // 街機搖桿：瞬間 90／180 度
+            default: d.maxSteerAngle = 28f; break;                                                         // 汽車
+        }
+        switch (Mathf.Clamp(e.suspType, 0, SuspNames.Length - 1))
+        {
+            case 1: d.wheelScale *= 0.88f; break;   // 賽道：車身壓低
+            case 2: d.wheelScale *= 1.2f; break;    // 越野：車身墊高、輪子大
+            case 3: d.fallImmune = true; break;     // 力場：落地不壞
+            case 4: d.jelly = true; break;          // 果凍：Q 彈
+        }
+        if (e.guard == 1) d.strengthMultiplier *= 1.1f;
+        else if (e.guard == 2) d.strengthMultiplier *= 1.25f;
+        d.guardKind = e.guard;     // 鏟雪板、雷射、橡皮鴨鴨：撞到前面的東西有特殊效果
+        d.kite = e.wing == 4;      // 風箏：開越快拉越大力
+        d.material = MatOf(e);     // 材質：主體、薄板的重量、耐撞；木板碎、果凍彈、奈米長回來
+        if (d.material == 4) d.jelly = true;   // 果凍車身：一樣 Q 彈晃動
     }
 }

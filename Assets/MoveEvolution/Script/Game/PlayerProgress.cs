@@ -32,7 +32,7 @@ public static class PlayerProgress
     {
         if (d == null) return false;
         if (d.unlockCost <= 0) return true;
-        return PlayerPrefs.GetInt(Prefix + "part_" + d.type, 0) == 1;
+        return PlayerPrefs.GetInt(Prefix + "part_" + d.PartKey, 0) == 1;
     }
 
     public static bool TryUnlock(PartDef d)
@@ -40,7 +40,7 @@ public static class PlayerProgress
         if (IsUnlocked(d)) return true;
         if (Points < d.unlockCost) return false;
         Points -= d.unlockCost;
-        PlayerPrefs.SetInt(Prefix + "part_" + d.type, 1);
+        PlayerPrefs.SetInt(Prefix + "part_" + d.PartKey, 1);
         PlayerPrefs.Save();
         return true;
     }
@@ -80,7 +80,7 @@ public static class PlayerProgress
         PlayerPrefs.DeleteKey(Prefix + "points");
         PlayerPrefs.DeleteKey(Prefix + "rep");
         PlayerPrefs.DeleteKey(Prefix + "allc");
-        foreach (var d in PartCatalog.All) PlayerPrefs.DeleteKey(Prefix + "part_" + d.type);
+        foreach (var d in PartCatalog.All) PlayerPrefs.DeleteKey(Prefix + "part_" + d.PartKey);
         foreach (var c in CommissionBook.All) PlayerPrefs.DeleteKey(Prefix + "stars_" + c.id);
         PlayerPrefs.Save();
     }

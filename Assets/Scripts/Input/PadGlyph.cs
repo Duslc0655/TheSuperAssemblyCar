@@ -3,7 +3,7 @@ using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>手把按鍵（畫面提示用；名稱用 Xbox 配置）。</summary>
-public enum PadBtn { A, B, X, Y, LB, RB, LT, RT, L3, R3, Start, View, DpadH, DpadV, Dpad, LStick, RStick, MouseL, MouseR, Arrows }
+public enum PadBtn { A, B, X, Y, LB, RB, LT, RT, L3, R3, Start, View, DpadH, DpadV, Dpad, LStick, RStick, MouseL, MouseR, Arrows, ArrowsH, ArrowsV }
 
 /// <summary>
 /// 手把按鍵圖示（程式畫的，漫畫風墨線）：A／B／X／Y 彩色圓鈕、LB／RB／LT／RT 圓角鍵、Start／View、十字鍵、搖桿。
@@ -16,8 +16,49 @@ public static class PadGlyph
 {
     static readonly Color Ink = new Color(0.10f, 0.08f, 0.10f, 1f);
     static readonly Color Key = new Color(0.20f, 0.20f, 0.23f, 1f);
-    public static readonly Color ColA = new Color(0.36f, 0.74f, 0.24f), ColB = new Color(0.88f, 0.27f, 0.23f),
-                                 ColX = new Color(0.24f, 0.50f, 0.90f), ColY = new Color(0.96f, 0.76f, 0.18f);
+    // PS 手把：A=✕（藍）B=○（紅）X=□（粉）Y=△（綠）——Input System 的 south/east/west/north
+    public static readonly Color ColA = new Color(0.45f, 0.68f, 1f), ColB = new Color(1f, 0.40f, 0.42f),
+                                 ColX = new Color(0.95f, 0.55f, 0.85f), ColY = new Color(0.30f, 0.86f, 0.72f);
+
+    static readonly Sprite[] psSym = new Sprite[4];
+    /// <summary>PS 的四個符號（0 ✕、1 ○、2 □、3 △），白色線條，Image.color 染色。</summary>
+    static Sprite PsSymbol(int kind)
+    {
+        if (psSym[kind] != null) return psSym[kind];
+        const int N = 64;
+        var tex = new Texture2D(N, N, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+        var px = new Color32[N * N];
+        float t = 0.13f, px1 = 2f / N;
+        for (int y = 0; y < N; y++)
+            for (int x = 0; x < N; x++)
+            {
+                Vector2 p = new Vector2((x + 0.5f) / N * 2f - 1f, (y + 0.5f) / N * 2f - 1f);
+                float d;
+                switch (kind)
+                {
+                    case 0: d = Mathf.Min(Seg(p, new Vector2(-0.62f, -0.62f), new Vector2(0.62f, 0.62f)), Seg(p, new Vector2(-0.62f, 0.62f), new Vector2(0.62f, -0.62f))) - t; break;
+                    case 1: d = Mathf.Abs(p.magnitude - 0.62f) - t; break;
+                    case 2: { float q = Mathf.Max(Mathf.Abs(p.x), Mathf.Abs(p.y)) - 0.56f; d = Mathf.Abs(q) - t; break; }
+                    default:
+                        {
+                            Vector2 a = new Vector2(0f, 0.72f), b = new Vector2(-0.70f, -0.52f), c = new Vector2(0.70f, -0.52f);
+                            d = Mathf.Min(Seg(p, a, b), Mathf.Min(Seg(p, b, c), Seg(p, c, a))) - t; break;
+                        }
+                }
+                byte al = (byte)Mathf.RoundToInt(Mathf.Clamp01(0.5f - d / px1) * 255f);
+                px[y * N + x] = new Color32(255, 255, 255, al);
+            }
+        tex.SetPixels32(px);
+        tex.Apply();
+        psSym[kind] = Sprite.Create(tex, new Rect(0, 0, N, N), new Vector2(0.5f, 0.5f), 100f);
+        return psSym[kind];
+    }
+
+    static float Seg(Vector2 p, Vector2 a, Vector2 b)
+    {
+        Vector2 ab = b - a; float h = Mathf.Clamp01(Vector2.Dot(p - a, ab) / ab.sqrMagnitude);
+        return (p - a - ab * h).magnitude;
+    }
     /// <summary>十字鍵亮起來的黃色（外觀格子的手把選取框也用這個）。</summary>
     public static readonly Color Yellow = new Color(1f, 0.85f, 0.2f);
 
@@ -83,6 +124,7 @@ public static class PadGlyph
             case PadBtn.LB: case PadBtn.RB: case PadBtn.LT: case PadBtn.RT: return size * 1.55f;
             case PadBtn.MouseL: case PadBtn.MouseR: return size * 0.78f;
             case PadBtn.Arrows: return size * 1.5f;
+            case PadBtn.ArrowsH: case PadBtn.ArrowsV: return size * 1.05f;
             default: return size;
         }
     }
@@ -93,12 +135,14 @@ public static class PadGlyph
         root.sizeDelta = new Vector2(WidthOf(b, size), size);
         switch (b)
         {
-            case PadBtn.A: Face(root, ColA, "A", Color.white); break;
-            case PadBtn.B: Face(root, ColB, "B", Color.white); break;
-            case PadBtn.X: Face(root, ColX, "X", Color.white); break;
-            case PadBtn.Y: Face(root, ColY, "Y", Ink); break;
-            case PadBtn.LB: case PadBtn.RB: Shoulder(root, b.ToString(), false); break;
-            case PadBtn.LT: case PadBtn.RT: Shoulder(root, b.ToString(), true); break;
+            case PadBtn.A: Face(root, ColA, 0); break;
+            case PadBtn.B: Face(root, ColB, 1); break;
+            case PadBtn.X: Face(root, ColX, 2); break;
+            case PadBtn.Y: Face(root, ColY, 3); break;
+            case PadBtn.LB: Shoulder(root, "L1", false); break;
+            case PadBtn.RB: Shoulder(root, "R1", false); break;
+            case PadBtn.LT: Shoulder(root, "L2", true); break;
+            case PadBtn.RT: Shoulder(root, "R2", true); break;
             case PadBtn.L3: Stick(root, "L", true); break;
             case PadBtn.R3: Stick(root, "R", true); break;
             case PadBtn.LStick: Stick(root, "L", false); break;
@@ -111,6 +155,8 @@ public static class PadGlyph
             case PadBtn.MouseL: MouseIcon(root, true); break;
             case PadBtn.MouseR: MouseIcon(root, false); break;
             case PadBtn.Arrows: ArrowKeys(root); break;
+            case PadBtn.ArrowsH: ArrowPair(root, true); break;    // ← →
+            case PadBtn.ArrowsV: ArrowPair(root, false); break;   // ↑ ↓
         }
         return root;
     }
@@ -183,14 +229,18 @@ public static class PadGlyph
         return t;
     }
 
-    static void Face(RectTransform r, Color col, string letter, Color txt)
+    /// <summary>PS 面鍵：深色圓鈕＋彩色符號（✕○□△）。</summary>
+    static void Face(RectTransform r, Color col, int symbol)
     {
         var shadow = Img(r, "Shadow", Circle, new Color(0f, 0f, 0f, 0.4f));
         UiKit.Stretch(shadow.rectTransform);
         shadow.rectTransform.offsetMin = new Vector2(2f, -2f); shadow.rectTransform.offsetMax = new Vector2(2f, -2f);
-        var bg = Img(r, "Bg", Circle, col);
+        var bg = Img(r, "Bg", Circle, Key);
         UiKit.Stretch(bg.rectTransform);
-        Txt(r, letter, txt, r.sizeDelta.y * 0.6f);
+        var sym = Img(r, "Sym", PsSymbol(symbol), col);
+        UiKit.Stretch(sym.rectTransform);
+        float k = r.sizeDelta.y * 0.2f;
+        sym.rectTransform.offsetMin = new Vector2(k, k); sym.rectTransform.offsetMax = new Vector2(-k, -k);
     }
 
     static void Shoulder(RectTransform r, string label, bool trigger)
@@ -291,6 +341,28 @@ public static class PadGlyph
             c.anchorMin = c.anchorMax = new Vector2(0.5f, 0.5f);
             c.sizeDelta = new Vector2(k, k);
             c.anchoredPosition = pos[i];
+            var bg = Img(c, "Bg", UiKit.InkSprite, new Color(0.97f, 0.95f, 0.9f));
+            UiKit.Stretch(bg.rectTransform);
+            bg.pixelsPerUnitMultiplier = 4f;
+            var tri = Img(c, "Arrow", Triangle, Ink);
+            tri.rectTransform.anchorMin = tri.rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
+            tri.rectTransform.sizeDelta = new Vector2(k * 0.46f, k * 0.46f);
+            tri.rectTransform.localRotation = Quaternion.Euler(0f, 0f, rot[i]);
+        }
+    }
+
+    // 兩顆方向鍵並排：← →（左右）或 ↑ ↓（上下）
+    static void ArrowPair(RectTransform r, bool horizontal)
+    {
+        float H = r.sizeDelta.y;
+        float k = H * 0.5f, gap = H * 0.05f;
+        float[] rot = horizontal ? new[] { 90f, -90f } : new[] { 0f, 180f };
+        for (int i = 0; i < 2; i++)
+        {
+            var c = UiKit.NewUI("K" + i, r);
+            c.anchorMin = c.anchorMax = new Vector2(0.5f, 0.5f);
+            c.sizeDelta = new Vector2(k, k);
+            c.anchoredPosition = new Vector2((i == 0 ? -1f : 1f) * (k + gap) * 0.5f, 0f);
             var bg = Img(c, "Bg", UiKit.InkSprite, new Color(0.97f, 0.95f, 0.9f));
             UiKit.Stretch(bg.rectTransform);
             bg.pixelsPerUnitMultiplier = 4f;

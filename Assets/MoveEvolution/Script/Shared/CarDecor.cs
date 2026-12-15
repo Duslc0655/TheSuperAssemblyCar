@@ -63,9 +63,19 @@ public static class CarDecor
 
             var pv = kv.Value.GetComponent<PartVisual>();
             if (pv == null) continue;
-            if (pv.IsModel) pv.SetPaint(paint > 0 ? PaintColor(paint) : (Color?)null);   // 模型：只塗車漆材質
+            // 果凍、玻璃：塗了車漆也要保留透明度
+            Color pc = PaintColor(paint);
+            int mt = EquipmentCatalog.MatOf(equip);
+            if (mt == 4) pc.a = 0.72f; else if (mt == 5) pc.a = 0.32f;
+            if (pv.IsModel) pv.SetPaint(paint > 0 ? pc : (Color?)null);   // 模型：只塗車漆材質
             else pv.SetBase(paint > 0 ? PaintColor(paint) : info.def.color);
         }
+
+        // 流彩大尾翼：光尾跟著車漆顏色
+        Color trailCol = paint > 0 ? PaintColor(paint) : new Color(0.75f, 0.75f, 0.80f);
+        foreach (var kv in blocks)
+            if (kv.Value != null)
+                foreach (var rt in kv.Value.GetComponentsInChildren<RainbowTrail>(true)) rt.paintColor = trailCol;
 
         if (sticker <= 0 || sticker >= Stickers.Length || bodies.Count == 0) return;
         // 每一格被誰佔住（主體是 2×2×2）

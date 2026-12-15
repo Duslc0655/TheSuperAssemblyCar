@@ -49,11 +49,15 @@ public class PartDef
     public bool chassisEngine;     // 底盤自帶引擎和傳動：算一顆引擎
     public string chassisId;       // 底盤代號（Sedan、SUV……）
     public string tireId;          // 輪胎種類（TireCatalog：AllSeason、Slick……）
+    public string engineId;        // 引擎種類（EngineCatalog：Gasoline、Jet……）
     public string modelName;       // 模型在 Resources 裡的路徑（沒填就用 PartModels/零件英文名）
+    public string variant;         // 同一種類的其他零件（座椅、載物欄）：Seat_Sofa、Cargo_Safe……（存檔名）
 
     /// <summary>存在藍圖裡的名字：一般零件是 PartType 名稱，底盤是 Chassis_代號。</summary>
     public string PartKey => chassisId != null ? ChassisCatalog.Prefix + chassisId
                            : tireId != null ? TireCatalog.Prefix + tireId
+                           : engineId != null ? EngineCatalog.Prefix + engineId
+                           : variant != null ? variant
                            : type.ToString();
 
     public bool IsWheel => type == PartType.Wheel || type == PartType.BigWheel;
@@ -61,6 +65,8 @@ public class PartDef
     /// <summary>主體或車身零件（車漆會塗、提供負荷上限）。</summary>
     public bool IsBodyLike => type == PartType.Body || IsBodyPiece;
     public Vector3Int Footprint => footprint == Vector3Int.zero ? Vector3Int.one : footprint;
+    /// <summary>複製一份（材質改主體的重量、耐撞時用，不動到零件表本身）。</summary>
+    public PartDef Clone() { return (PartDef)MemberwiseClone(); }
 
     /// <summary>照方向算實際佔的格數（只有薄板會轉）。rot 是存在藍圖裡的方向。</summary>
     public Vector3Int FootprintFor(Quaternion rot)
@@ -90,7 +96,22 @@ public class PartDef
 
 public static class PartCatalog
 {
-    public static readonly PartDef[] All =
+    /// <summary>所有零件；引擎（7 種）由 EngineCatalog 插在原本「動力」的位置。</summary>
+    public static PartDef[] All => all ?? (all = Build());
+    static PartDef[] all;
+
+    static PartDef[] Build()
+    {
+        var list = new List<PartDef>();
+        foreach (var d in Base)
+        {
+            if (d.type == PartType.Engine) { foreach (var e in EngineCatalog.All) list.Add(e.Part); }
+            else list.Add(d);
+        }
+        return list.ToArray();
+    }
+
+    static readonly PartDef[] Base =
     {
         new PartDef { type = PartType.Body, displayName = "主體", description = "車身骨架（2×2×2），每塊提供 1 點負荷上限；放在座位上方可以遮雨，但會讓重心變高",
             color = new Color(0.75f, 0.75f, 0.80f), mass = 1.0f, strength = 60f,
@@ -114,21 +135,54 @@ public static class PartCatalog
             shape = PrimitiveType.Cylinder, scale = new Vector3(1f, 0.25f, 1f), euler = new Vector3(0, 0, 90),
             footprint = new Vector3Int(2, 2, 2), agility = 0.5f, speed = 0.5f, load = 1f },
 
-        new PartDef { type = PartType.Interior, displayName = "乘客座椅", description = "坐一位乘客（1×2×1）。上方沒東西遮就會淋到雨",
+        // ── 座椅（配備 》座椅）：可以放很多張，一個座位坐一位乘客 ──
+        new PartDef { type = PartType.Interior, displayName = "車用椅", description = "坐一位乘客（1×2×1）。上方沒東西遮就會淋到雨",
             color = new Color(0.86f, 0.74f, 0.58f), mass = 1.0f, strength = 40f,
             shape = PrimitiveType.Cube, scale = new Vector3(0.9f, 0.6f, 0.9f), euler = Vector3.zero,
             footprint = new Vector3Int(1, 2, 1), capacity = 1f, comfort = 1f, load = 2f, seats = 1 },
+        new PartDef { type = PartType.Interior, variant = "Seat_Sofa", displayName = "沙發", description = "一張坐兩個人（2×2×1），很舒服；很重、佔位子",
+            color = new Color(0.55f, 0.30f, 0.25f), mass = 3.0f, strength = 50f, modelName = "SeatModels/Seat_Sofa",
+            shape = PrimitiveType.Cube, scale = new Vector3(0.9f, 0.6f, 0.9f), euler = Vector3.zero,
+            footprint = new Vector3Int(2, 2, 1), capacity = 2f, comfort = 3f, load = 3.5f, seats = 2, unlockCost = 20 },
+        new PartDef { type = PartType.Interior, variant = "Seat_Plastic", displayName = "塑料椅", description = "大病區經典款（1×2×1）。很輕很便宜，乘客比較容易被甩出去",
+            color = new Color(0.95f, 0.95f, 0.93f), mass = 0.3f, strength = 15f, modelName = "SeatModels/Seat_Plastic",
+            shape = PrimitiveType.Cube, scale = new Vector3(0.9f, 0.6f, 0.9f), euler = Vector3.zero,
+            footprint = new Vector3Int(1, 2, 1), capacity = 1f, comfort = -0.5f, load = 0.5f, seats = 1, unlockCost = 5 },
+        new PartDef { type = PartType.Interior, variant = "Seat_Eject", displayName = "彈射椅", description = "任務失敗時把乘客彈射上天（1×2×1）；平常不會誤觸",
+            color = new Color(0.25f, 0.27f, 0.30f), mass = 1.5f, strength = 50f, modelName = "SeatModels/Seat_Eject",
+            shape = PrimitiveType.Cube, scale = new Vector3(0.9f, 0.6f, 0.9f), euler = Vector3.zero,
+            footprint = new Vector3Int(1, 2, 1), capacity = 1f, load = 1.5f, seats = 1, unlockCost = 25 },
 
-        new PartDef { type = PartType.CargoBox, displayName = "載物籃", description = "放一件貨物（1×1×1），相鄰的籃子會拼成一個大籃子。急煞時沒有「固定」配備，貨物會飛出去",
-            color = new Color(0.55f, 0.40f, 0.25f), mass = 0.8f, strength = 40f,
+        // ── 載物欄（配備 》載物欄）：可以放很多個 ──
+        new PartDef { type = PartType.CargoBox, displayName = "木板籃", description = "放一件貨物（1×1×1）。急煞時沒有「固定」配備，貨物會飛出去",
+            color = new Color(0.62f, 0.45f, 0.27f), mass = 0.8f, strength = 40f, modelName = "CargoModels/Cargo_Wood",
             shape = PrimitiveType.Cube, scale = new Vector3(0.9f, 0.45f, 0.9f), euler = Vector3.zero,
             capacity = 1f, load = 1f, cargoSlots = 1 },
+        new PartDef { type = PartType.CargoBox, variant = "Cargo_Safe", displayName = "保險箱", description = "放一件貨物（1×1×1）。鎖在裡面不會掉、不會壞、不怕雨；很重",
+            color = new Color(0.35f, 0.38f, 0.40f), mass = 4.0f, strength = 150f, modelName = "CargoModels/Cargo_Safe",
+            shape = PrimitiveType.Cube, scale = Vector3.one * 0.9f, euler = Vector3.zero,
+            capacity = 1f, load = 3f, cargoSlots = 1, unlockCost = 25 },
+        new PartDef { type = PartType.CargoBox, variant = "Cargo_Dimension", displayName = "次元箱", description = "一個箱子裝得下全部貨物（1×1×1），但貨物會隨時間慢慢壞掉",
+            color = new Color(0.45f, 0.25f, 0.70f), mass = 1.0f, strength = 60f, modelName = "CargoModels/Cargo_Dimension",
+            shape = PrimitiveType.Cube, scale = Vector3.one * 0.9f, euler = Vector3.zero,
+            capacity = 3f, load = 2f, cargoSlots = 99, unlockCost = 40 },
+        new PartDef { type = PartType.CargoBox, variant = "Cargo_Piggy", displayName = "小豬撲滿", description = "放一件貨物（1×1×1）。平安送到多給點數；撞太大力會破掉",
+            color = new Color(0.98f, 0.65f, 0.72f), mass = 0.5f, strength = 20f, modelName = "CargoModels/Cargo_Piggy",
+            shape = PrimitiveType.Cube, scale = Vector3.one * 0.9f, euler = Vector3.zero,
+            capacity = 1f, load = 0.5f, cargoSlots = 1, unlockCost = 15 },
 
         new PartDef { type = PartType.BigWheel, displayName = "越野大輪", description = "半徑 1.6 倍，跨得過台階和坑洞；但整台車被墊高，重心變高容易翻",
             color = new Color(0.20f, 0.17f, 0.12f), mass = 2.5f, strength = 60f,
             shape = PrimitiveType.Cylinder, scale = new Vector3(1f, 0.35f, 1f), euler = new Vector3(0, 0, 90),
             footprint = new Vector3Int(2, 2, 2), agility = 0.3f, speed = 0.6f, comfort = 0.3f, load = 1.5f, wheelRadius = 1.6f, unlockCost = 35 },
     };
+
+    /// <summary>照存檔名找（Seat_Sofa、Engine_Jet……）。</summary>
+    public static PartDef Find(string key)
+    {
+        foreach (var d in All) if (d.PartKey == key) return d;
+        return null;
+    }
 
     public static PartDef Find(PartType t)
     {

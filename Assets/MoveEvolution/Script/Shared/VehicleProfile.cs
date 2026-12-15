@@ -124,7 +124,7 @@ public struct VehicleProfile
             }
         }
         // 「懸吊」配備：每一級算一個避震
-        if (eq != null) p.suspension += eq.susp;
+        if (eq != null) p.suspension += EquipmentCatalog.SuspensionOf(eq);   // 懸吊種類（賽道 −0.5、越野 +1.5、力場 +1、果凍 +2）
 
         // 輪胎側面也吃一點風（一個輪胎約 1 格²）
         float wheelArea = p.wheels * 1f;
@@ -134,7 +134,7 @@ public struct VehicleProfile
         p.windArea = silhouette.Count + sailArea * 4f + wheelArea;
         p.windCenterHeight = p.windArea > 0f ? (windMoment + wheelArea * 1f) / p.windArea : 0f;
         p.clearance = lowestBody == float.MaxValue ? 0f : Mathf.Max(0f, lowestBody);
-        if (eq != null && eq.spoiler) p.windArea *= 0.75f;   // 尾翼：比較不怕側風
+        if (eq != null) { eq.Upgrade(); if (eq.wing == 1) p.windArea *= 0.9f; else if (eq.wing == 4) p.windArea *= 1.3f; else if (eq.wing >= 2) p.windArea *= 0.75f; }   // 擾流板 −10%、大尾翼 −25% 受風
 
         // 換算成實際尺寸（長度 × cell，面積 × cell²）；重量不變
         p.comHeight *= cell; p.trackWidth *= cell; p.windCenterHeight *= cell; p.clearance *= cell;

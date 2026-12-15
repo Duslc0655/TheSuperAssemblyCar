@@ -7,7 +7,7 @@ using UnityEngine.InputSystem;
 ///
 /// 手把（Xbox 名稱；PS：A=×、B=○、X=□、Y=△、LB/RB=L1/R1、LT/RT=L2/R2、View=Share、Start=Options）
 ///   開車：RT 油門　LT 煞車／倒車　左搖桿 轉向　A 手煞車　B 煞車　右搖桿 視角　十字↑↓ 拉近拉遠　R3 鏡頭遠近
-///   車廠拼裝：LB／RB 換類別（車體／配件／配備）　十字鍵 四方向選　A 打開種類　B 回上一層（種類 → 離開組裝）
+///   車廠拼裝：LB／RB 換分頁（車體／配件／配備）　十字鍵 四方向選　A 打開種類　B 回上一層（種類 → 離開組裝）
 ///             左搖桿 移動格子游標　LT／RT 游標下／上一層　右搖桿 視角
 ///             A 放置／套用　X 拿掉　Y 轉向
 ///             View 試駕　Start 出發實測（GO）　R3 切換駕駛（玩家／NPC）　L3 面板 收起／預設／展開
@@ -116,7 +116,7 @@ public static class GameInput
     // ───────── 車廠 ─────────
 
     // 每個手把動作都有對應的鍵鼠按鍵（手把 ／ 鍵盤）：
-    //   LB／RB = 1／3　LT／RT = Z／C　A = Enter（滑鼠左鍵）　B = Esc（滑鼠右鍵）　X = E　Y = Q
+    //   LB／RB = 1／3　LT／RT = Z／C　A = 空白鍵（滑鼠左鍵、Enter）　B = Esc　X = 滑鼠右鍵（E）　Y = Q
     //   十字鍵 = 方向鍵　左搖桿 = WASD　L3 = Tab　R3 = R　View = T　Start = G
     public static bool TestDrivePressed => (!Typing && KDown(Key.T)) || PadDown(p => p.selectButton);
     public static bool GuidePressed => false;   // 操作說明（?）已經拿掉
@@ -126,16 +126,18 @@ public static class GameInput
     // 車廠拼裝（手把＋鍵盤）
     public static bool PadStartPressed => (!Typing && KDown(Key.G)) || PadDown(p => p.startButton);
     public static bool PadCancelPressed => KDown(Key.Escape) || PadDown(p => p.buttonEast);
-    /// <summary>「返回」：手把 B、Esc、滑鼠右鍵。</summary>
-    public static bool MenuBackPressed { get { var m = Mouse.current; return PadCancelPressed || (m != null && m.rightButton.wasPressedThisFrame); } }
-    /// <summary>確定：手把 A、Enter。（滑鼠左鍵由各自的地方處理）</summary>
-    public static bool PadPlacePressed => (!Typing && (KDown(Key.Enter) || KDown(Key.NumpadEnter))) || PadDown(p => p.buttonSouth);
-    /// <summary>拆除：手把 X、E。</summary>
+    /// <summary>「返回」：手把 B、Esc。（滑鼠右鍵是拆除，不是返回）</summary>
+    public static bool MenuBackPressed => PadCancelPressed;
+    /// <summary>確定：手把 A、空白鍵（Enter 也可以，但不寫在操作指南）。滑鼠左鍵由各自的地方處理。</summary>
+    public static bool PadPlacePressed => (!Typing && (KDown(Key.Space) || KDown(Key.Enter) || KDown(Key.NumpadEnter))) || PadDown(p => p.buttonSouth);
+    /// <summary>拆除：手把 X、E（滑鼠模式另外還有右鍵，在 GridBuilder 處理）。</summary>
     public static bool PadRemovePressed => (!Typing && KDown(Key.E)) || PadDown(p => p.buttonWest);
+    /// <summary>拆除鍵按住中（長按全部拆除用）：E／手把 X（□）。</summary>
+    public static bool PadRemoveHeld => (!Typing && K(Key.E)) || (Pad != null && Pad.buttonWest.isPressed);
     /// <summary>轉向：手把 Y、Q（一個鍵輪流換：平放 → 前後立 → 左右立）。</summary>
     public static bool PadRotatePressed => (!Typing && KDown(Key.Q)) || PadDown(p => p.buttonNorth);
     public static bool PadDriverTogglePressed => (!Typing && KDown(Key.R)) || PadDown(p => p.rightStickButton);
-    /// <summary>換類別：LB／1 = -1、RB／3 = +1。</summary>
+    /// <summary>換分頁：LB／1 = -1、RB／3 = +1。</summary>
     public static int PadTabPressed => ((!Typing && KDown(Key.Digit3)) || PadDown(p => p.rightShoulder) ? 1 : 0)
                                      - ((!Typing && KDown(Key.Digit1)) || PadDown(p => p.leftShoulder) ? 1 : 0);
 
@@ -174,7 +176,7 @@ public static class GameInput
             var kb = Kb; if (kb == null || Typing) return false;
             return kb.wKey.wasPressedThisFrame || kb.aKey.wasPressedThisFrame || kb.sKey.wasPressedThisFrame || kb.dKey.wasPressedThisFrame
                 || kb.upArrowKey.wasPressedThisFrame || kb.downArrowKey.wasPressedThisFrame || kb.leftArrowKey.wasPressedThisFrame || kb.rightArrowKey.wasPressedThisFrame
-                || kb.zKey.wasPressedThisFrame || kb.cKey.wasPressedThisFrame || kb.enterKey.wasPressedThisFrame;
+                || kb.zKey.wasPressedThisFrame || kb.cKey.wasPressedThisFrame || kb.enterKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame;
         }
     }
 

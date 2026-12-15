@@ -34,7 +34,7 @@ public static class CarShell
         new Vector3Int(0, 0, 1), new Vector3Int(0, 0, -1),
     };
 
-    static Material paintMat, glassMat, blackMat, headMat, tailMat, chromeMat, basketMat, headOnMat, yellowMat;
+    static Material paintMat, glassMat, blackMat, headMat, tailMat, chromeMat, basketMat, headOnMat, yellowMat, laserMat, orangeMat, kiteMat;
     static Equipment eq = new Equipment();   // 這次 Apply 用的配備（外觀）
 
     static void EnsureMaterials()
@@ -49,6 +49,7 @@ public static class CarShell
         }
         if (src == null) src = new Material(Shader.Find("Universal Render Pipeline/Lit"));
         paintMat = new Material(src) { name = "MAT_Shell_Paint" };
+        steelPaint = paintMat;
         glassMat = Make(src, "MAT_Shell_Glass", new Color(0.22f, 0.27f, 0.32f), 0.95f);
         blackMat = Make(src, "MAT_Shell_Black", new Color(0.15f, 0.15f, 0.16f), 0.40f);
         headMat = Make(src, "MAT_Shell_Headlight", new Color(1f, 0.97f, 0.82f), 0.90f);
@@ -61,6 +62,11 @@ public static class CarShell
         headOnMat.SetColor("_EmissionColor", new Color(2.2f, 2.0f, 1.5f));
         basketMat = Make(src, "MAT_Shell_Basket", new Color(0.86f, 0.22f, 0.16f), 0.45f);   // 紅色塑膠菜籃
         yellowMat = Make(src, "MAT_Shell_Yellow", new Color(0.98f, 0.78f, 0.10f), 0.6f);
+        laserMat = Make(src, "MAT_Shell_Laser", new Color(1f, 0.15f, 0.1f), 0.9f);   // 雷射：發紅光
+        laserMat.EnableKeyword("_EMISSION");
+        laserMat.SetColor("_EmissionColor", new Color(4f, 0.4f, 0.25f));
+        orangeMat = Make(src, "MAT_Shell_Orange", new Color(1f, 0.5f, 0.1f), 0.6f);
+        kiteMat = Make(src, "MAT_Shell_Kite", new Color(0.2f, 0.75f, 0.95f), 0.4f);
     }
 
     static Material Make(Material src, string name, Color c, float smooth)
@@ -86,6 +92,7 @@ public static class CarShell
     {
         if (blocks == null) return;
         eq = equip ?? new Equipment();
+        eq.Upgrade();   // 尾翼／保險桿：新的 wing、guard 跟舊的勾選同步
         bool on = Enabled && PartFactory.UseModels && !HasTwoWheelChassis(blocks);   // 機車上的主體當貨箱，不畫汽車車殼
 
         // 清掉上一次的車殼；主體、薄板原本的外觀藏起來（改由車殼畫）
@@ -96,7 +103,7 @@ public static class CarShell
             for (int i = t.childCount - 1; i >= 0; i--)
             {
                 var ch = t.GetChild(i);
-                if (ch.name == ShellName || ch.name == SeatDecorName)
+                if (ch.name == ShellName || ch.name == SeatDecorName || ch.name == SolidName)
                 {
                     ch.SetParent(null);
                     Object.Destroy(ch.gameObject);
@@ -105,8 +112,10 @@ public static class CarShell
             var vis = t.Find("Visual");
             if (vis != null && (IsBodyLike(kv.Value) || ProceduralBasket(kv.Value))) vis.gameObject.SetActive(!on);   // 載物籃有美術模型就用模型，不換成程式畫的紅籃子
         }
+        if (!HasTwoWheelChassis(blocks) && PartFactory.UseModels) Gear(blocks, cellSize);   // 懸吊、方向盤跟著選的配件換
         if (!on) { Recapture(blocks); return; }
         EnsureMaterials();
+        paintMat = PaintFor(EquipmentCatalog.MatOf(eq));   // 材質：車殼換成木板、裝甲、奈米、果凍、玻璃的樣子
 
         // ── 每一格被誰佔住（主體、輪胎 2×2×2，薄板 2×2×1）──
         var occ = new Dictionary<Vector3Int, GameObject>();
@@ -250,7 +259,184 @@ public static class CarShell
         Baskets(blocks, occ, cellSize);
         EquipmentLooks(bodies, cabin, colTop, frontLamp, cellObj);
         SeatWindshields(blocks, occ, cellSize);
+        if (paintMat.mainTexture != null) BoxUVs(blocks);   // 木紋、裝甲板、奈米紋路要有貼圖座標
         Recapture(blocks);
+    }
+
+    // ───── 撞散的主體、薄板：車殼只畫外面那幾面（裡面的面拿掉了），掉下來會像空殼 → 換成一顆完整的方塊 ─────
+    const string SolidName = "SolidShell";
+
+    /// <summary>把這塊主體／薄板的車殼換成完整的方塊（同樣的車漆、材質）。沒有車殼的零件不動。</summary>
+    public static void Solidify(BlockInfo b)
+    {
+        if (b == null || b.def == null || !b.def.IsBodyLike) return;
+        Transform t = b.transform;
+        if (t.Find(SolidName) != null) return;
+        Material mat = null; Color col = Color.white; bool found = false;
+        for (int i = 0; i < t.childCount; i++)
+        {
+            var ch = t.GetChild(i);
+            if (ch.name != ShellName || !ch.gameObject.activeSelf) continue;
+            foreach (var r in ch.GetComponentsInChildren<MeshRenderer>())
+            {
+                var m = r.sharedMaterial;
+                if (!found && m != null && m.name.Contains("Paint")) { mat = m; col = PartVisual.GetColor(r, 0); found = true; }
+            }
+            ch.gameObject.SetActive(false);
+        }
+        if (!found) return;
+        float cs = b.cellSize > 0f ? b.cellSize : 0.5f;
+        var g = new GameObject(SolidName);
+        g.transform.SetParent(t, false);
+        g.transform.localScale = Vector3.one * cs;
+        var all = new bool[] { true, true, true, true, true, true };
+        var mesh = BuildBox(all, new Vector3(b.size.x, b.size.y, b.size.z) * 0.5f, C, Vector3.zero);
+        if (mat.mainTexture != null)
+        {
+            var v = mesh.vertices; var n = mesh.normals;
+            if (n == null || n.Length != v.Length) { mesh.RecalculateNormals(); n = mesh.normals; }
+            var uv = new Vector2[v.Length];
+            for (int i = 0; i < v.Length; i++)
+            {
+                Vector3 a = new Vector3(Mathf.Abs(n[i].x), Mathf.Abs(n[i].y), Mathf.Abs(n[i].z));
+                uv[i] = a.x >= a.y && a.x >= a.z ? new Vector2(v[i].z, v[i].y) : a.y >= a.z ? new Vector2(v[i].x, v[i].z) : new Vector2(v[i].x, v[i].y);
+            }
+            mesh.uv = uv;
+        }
+        OwnedMesh.Assign(g, mesh);
+        var mr = g.AddComponent<MeshRenderer>();
+        mr.sharedMaterial = mat;
+        PartVisual.SetColor(mr, 0, col);
+    }
+
+    /// <summary>奈米癒合：飛回車上以後換回原本的車殼。</summary>
+    public static void Unsolidify(BlockInfo b)
+    {
+        if (b == null) return;
+        Transform t = b.transform;
+        var s = t.Find(SolidName);
+        if (s == null) return;
+        s.SetParent(null);
+        Object.Destroy(s.gameObject);
+        for (int i = 0; i < t.childCount; i++) if (t.GetChild(i).name == ShellName) t.GetChild(i).gameObject.SetActive(true);
+    }
+
+    // ───── 材質（車體 》材質）：車殼的車漆材質換成各種材質的版本（名字都有 Paint，車漆照樣塗得上去）─────
+    static Material steelPaint;
+    static Material[] matPaints;
+
+    static Material PaintFor(int m)
+    {
+        if (matPaints == null)
+        {
+            matPaints = new Material[6];
+            matPaints[0] = steelPaint;
+            matPaints[1] = Variant("MAT_Shell_Paint_Wood", new Color(0.66f, 0.46f, 0.26f), 0.2f, 0f, MatTex(1));
+            matPaints[2] = Variant("MAT_Shell_Paint_Armor", new Color(0.40f, 0.45f, 0.33f), 0.3f, 0.55f, MatTex(2));
+            var nano = Variant("MAT_Shell_Paint_Nano", new Color(0.62f, 0.68f, 0.74f), 0.75f, 0.6f, MatTex(3));
+            nano.EnableKeyword("_EMISSION");
+            nano.SetTexture("_EmissionMap", MatTex(4));
+            nano.SetColor("_EmissionColor", new Color(0.2f, 1.6f, 1.4f));
+            matPaints[3] = nano;
+            matPaints[4] = Transparent(Variant("MAT_Shell_Paint_Jelly", new Color(0.45f, 0.92f, 0.55f, 0.72f), 0.95f, 0f, null));
+            matPaints[5] = Transparent(Variant("MAT_Shell_Paint_Glass", new Color(0.78f, 0.9f, 1f, 0.32f), 1f, 0f, null));
+        }
+        return matPaints[Mathf.Clamp(m, 0, matPaints.Length - 1)] ?? steelPaint;
+    }
+
+    static Material Variant(string name, Color c, float smooth, float metal, Texture tex)
+    {
+        var m = new Material(steelPaint) { name = name };
+        if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", c);
+        m.color = c;
+        if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", smooth);
+        if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", metal);
+        if (tex != null) { m.mainTexture = tex; if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", tex); }
+        return m;
+    }
+
+    // URP Lit 改成半透明
+    static Material Transparent(Material m)
+    {
+        m.SetFloat("_Surface", 1f);
+        m.SetFloat("_Blend", 0f);
+        m.SetOverrideTag("RenderType", "Transparent");
+        m.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+        m.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+        if (m.HasProperty("_SrcBlendAlpha")) m.SetFloat("_SrcBlendAlpha", (float)UnityEngine.Rendering.BlendMode.One);
+        if (m.HasProperty("_DstBlendAlpha")) m.SetFloat("_DstBlendAlpha", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+        m.SetFloat("_ZWrite", 0f);
+        m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+        m.DisableKeyword("_ALPHATEST_ON");
+        m.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+        return m;
+    }
+
+    // 程式畫的貼圖（灰階，車漆顏色乘上去）：1 木紋（橫的木板＋紋路）、2 裝甲板（接縫＋鉚釘）、3 奈米（細格子）、4 奈米發光線
+    static Texture2D MatTex(int kind)
+    {
+        const int N = 128;
+        var t = new Texture2D(N, N, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Bilinear, name = "MatTex" + kind };
+        var px = new Color32[N * N];
+        for (int y = 0; y < N; y++)
+            for (int x = 0; x < N; x++)
+            {
+                float v = 1f;
+                switch (kind)
+                {
+                    case 1:
+                    {
+                        int plank = y / 32; float py = (y % 32) / 32f;
+                        float grain = Mathf.Sin((x * 0.09f + plank * 3.1f + Mathf.Sin(y * 0.21f + plank) * 1.6f) * 2.2f);
+                        v = 0.78f + 0.12f * grain + 0.06f * Mathf.PerlinNoise(x * 0.05f, y * 0.4f + plank * 7f);
+                        if (py < 0.06f || py > 0.94f) v = 0.35f;                         // 木板之間的縫
+                        if ((x + plank * 40) % 128 < 3) v = 0.4f;                         // 木板接頭
+                        break;
+                    }
+                    case 2:
+                    {
+                        int px0 = x % 64, py0 = y % 64;
+                        v = 0.85f + 0.08f * Mathf.PerlinNoise(x * 0.08f, y * 0.08f);
+                        if (px0 < 3 || py0 < 3) v = 0.35f;                                  // 裝甲板接縫
+                        float d = Mathf.Min(Vector2.Distance(new Vector2(px0, py0), new Vector2(10, 10)), Vector2.Distance(new Vector2(px0, py0), new Vector2(54, 10)),
+                                            Mathf.Min(Vector2.Distance(new Vector2(px0, py0), new Vector2(10, 54)), Vector2.Distance(new Vector2(px0, py0), new Vector2(54, 54))));
+                        if (d < 4f) v = d < 2.5f ? 1f : 0.45f;                              // 鉚釘
+                        break;
+                    }
+                    case 3: v = (x % 32 < 2 || y % 32 < 2) ? 0.7f : 1f; break;
+                    case 4: v = (x % 32 < 2 || y % 32 < 2) ? 1f : 0f; break;
+                }
+                byte b = (byte)Mathf.RoundToInt(Mathf.Clamp01(v) * 255f);
+                px[y * N + x] = new Color32(b, b, b, 255);
+            }
+        t.SetPixels32(px);
+        t.Apply(true);
+        return t;
+    }
+
+    // 車殼網格沒有貼圖座標：照面的方向投影（每一格貼一次）
+    static void BoxUVs(Dictionary<Vector3Int, GameObject> blocks)
+    {
+        foreach (var kv in blocks)
+        {
+            if (kv.Value == null) continue;
+            foreach (var mr in kv.Value.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                if (mr.sharedMaterial != paintMat || mr.GetComponent<OwnedMesh>() == null) continue;   // 只改車殼自己的網格（內建方塊網格是共用的，不能改）
+                var mf = mr.GetComponent<MeshFilter>();
+                if (mf == null || mf.sharedMesh == null || !mf.sharedMesh.isReadable) continue;
+                var mesh = mf.sharedMesh;
+                var v = mesh.vertices; var n = mesh.normals;
+                if (n == null || n.Length != v.Length) { mesh.RecalculateNormals(); n = mesh.normals; }
+                var uv = new Vector2[v.Length];
+                for (int i = 0; i < v.Length; i++)
+                {
+                    Vector3 a = new Vector3(Mathf.Abs(n[i].x), Mathf.Abs(n[i].y), Mathf.Abs(n[i].z));
+                    uv[i] = a.x >= a.y && a.x >= a.z ? new Vector2(v[i].z, v[i].y) : a.y >= a.z ? new Vector2(v[i].x, v[i].z) : new Vector2(v[i].x, v[i].y);
+                }
+                mesh.uv = uv;
+            }
+        }
     }
 
     static bool HasTwoWheelChassis(Dictionary<Vector3Int, GameObject> blocks)
@@ -582,9 +768,44 @@ public static class CarShell
                 if (cellObj.TryGetValue(new Vector3Int(mid, topY, minZ), out host))
                 {
                     float w = maxX - minX + 1, cx = (minX + maxX + 1) * 0.5f - (mid + 0.5f);
-                    Box(host, "SpoilerWing", blackMat, new Vector3(cx, 0.95f, -0.15f), new Vector3(w * 0.92f, 0.07f, 0.55f), new Vector3(-8f, 0f, 0f));
-                    Box(host, "SpoilerPostL", blackMat, new Vector3(cx - w * 0.3f, 0.72f, -0.1f), new Vector3(0.08f, 0.45f, 0.12f));
-                    Box(host, "SpoilerPostR", blackMat, new Vector3(cx + w * 0.3f, 0.72f, -0.1f), new Vector3(0.08f, 0.45f, 0.12f));
+                    if (eq.wing == 1)
+                    {
+                        // 擾流板：貼在車尾上緣的一小片斜板
+                        Box(host, "SpoilerLip", blackMat, new Vector3(cx, 0.56f, -0.38f), new Vector3(w * 0.9f, 0.05f, 0.3f), new Vector3(-14f, 0f, 0f));
+                    }
+                    else if (eq.wing == 4)
+                    {
+                        // 風箏：車尾一根短桿，一條線拉到後上方的菱形風箏（會在空中飄）
+                        Box(host, "KitePole", blackMat, new Vector3(cx, 0.75f, -0.3f), new Vector3(0.06f, 0.5f, 0.06f));
+                        var kite = new GameObject("Kite").transform;
+                        kite.SetParent(host, false);
+                        kite.localPosition = new Vector3(cx, 4.2f, -3.2f);
+                        Box(kite, "KiteSail", kiteMat, Vector3.zero, new Vector3(1.1f, 1.1f, 0.04f), new Vector3(20f, 0f, 45f));
+                        Box(kite, "KiteStripe", yellowMat, new Vector3(0f, 0f, -0.03f), new Vector3(1.5f, 0.12f, 0.03f), new Vector3(20f, 0f, 0f));
+                        Box(kite, "KiteTail", orangeMat, new Vector3(0f, -1.2f, 0.2f), new Vector3(0.06f, 1.4f, 0.06f), new Vector3(15f, 0f, 0f));
+                        kite.gameObject.AddComponent<KiteSway>();
+                        Vector3 a = new Vector3(cx, 1f, -0.3f), b = kite.localPosition;
+                        Box(host, "KiteLine", blackMat, (a + b) * 0.5f, new Vector3(0.02f, (b - a).magnitude, 0.02f),
+                            Quaternion.FromToRotation(Vector3.up, b - a).eulerAngles);
+                    }
+                    else
+                    {
+                        // 大尾翼（流彩大尾翼：翼片發光，兩端拖彩虹光尾）
+                        var wingMat = eq.wing == 3 ? paintMat : blackMat;   // 流彩大尾翼：跟車身同色
+                        Box(host, "SpoilerWing", wingMat, new Vector3(cx, 0.95f, -0.15f), new Vector3(w * 0.92f, 0.07f, 0.55f), new Vector3(-8f, 0f, 0f));
+                        Box(host, "SpoilerPostL", blackMat, new Vector3(cx - w * 0.3f, 0.72f, -0.1f), new Vector3(0.08f, 0.45f, 0.12f));
+                        Box(host, "SpoilerPostR", blackMat, new Vector3(cx + w * 0.3f, 0.72f, -0.1f), new Vector3(0.08f, 0.45f, 0.12f));
+                        if (eq.wing == 3)
+                            for (int k = -1; k <= 1; k += 2)
+                            {
+                                var tip = new GameObject("RainbowTip").transform;
+                                tip.SetParent(host, false);
+                                tip.localPosition = new Vector3(cx + k * w * 0.44f, 0.95f, -0.4f);
+                                var rt = tip.gameObject.AddComponent<RainbowTrail>();
+                                rt.width = 0.35f * host.lossyScale.x;
+                                rt.colorSource = paintMat;   // 光尾的顏色跟著車漆
+                            }
+                    }
                 }
             }
         }
@@ -754,6 +975,75 @@ public static class CarShell
         g.AddComponent<MeshRenderer>().sharedMaterial = m;
     }
 
+    // ───── 懸吊、方向盤（配件 》懸吊／方向盤）：基底模型裡已經拿掉，改成照選的配件畫 ─────
+    // 懸吊：每個輪子內側一支（掛在底座上，不會跟著輪子轉）；方向盤：最前排、最左邊那張椅子的正前方。
+    static void Gear(Dictionary<Vector3Int, GameObject> blocks, float cellSize)
+    {
+        GameObject chassis = null;
+        foreach (var kv in blocks)
+        {
+            var bi = kv.Value != null ? kv.Value.GetComponent<BlockInfo>() : null;
+            if (bi != null && bi.def != null && bi.def.chassisId != null) { chassis = kv.Value; break; }
+        }
+
+        if (chassis != null)
+        {
+            var model = Resources.Load<GameObject>("GearModels/Susp_" + Mathf.Clamp(eq.suspType, 0, 4));
+            if (model != null)
+            {
+                Transform ct = chassis.transform;
+                var holder = new GameObject(SeatDecorName).transform;
+                holder.SetParent(ct, false);
+                foreach (var kv in blocks)
+                {
+                    if (!IsWheel(kv.Value)) continue;
+                    Vector3 lp = ct.InverseTransformPoint(kv.Value.transform.position);
+                    float side = lp.x >= 0f ? 1f : -1f;   // 右輪 +1、左輪 −1
+                    var g = Object.Instantiate(model, holder, false);
+                    g.name = "Suspension";
+                    g.transform.localPosition = new Vector3(lp.x - side * cellSize * 1.2f, lp.y + cellSize * 0.45f, lp.z);
+                    float sc = cellSize * 1.15f;
+                    g.transform.localScale = new Vector3(side > 0f ? sc : -sc, sc, sc);   // 左邊鏡射：上端都往車內斜
+                }
+            }
+        }
+
+        // 方向盤
+        GameObject seat = null; Vector3Int best = default;
+        foreach (var kv in blocks)
+        {
+            if (TypeOf(kv.Value) != PartType.Interior) continue;
+            if (seat == null || kv.Key.z > best.z || (kv.Key.z == best.z && kv.Key.x < best.x)) { seat = kv.Value; best = kv.Key; }
+        }
+        if (seat != null)
+        {
+            var sm = Resources.Load<GameObject>("GearModels/Steer_" + Mathf.Clamp(eq.wheel, 0, 4));
+            if (sm != null)
+            {
+                var sbi = seat.GetComponent<BlockInfo>();
+                float wx = sbi != null && sbi.size.x > 1 ? -(sbi.size.x - 1) * 0.5f * cellSize : 0f;   // 沙發：坐左邊那個位置
+                var holder = new GameObject(SeatDecorName).transform;
+                holder.SetParent(seat.transform, false);
+                var g = Object.Instantiate(sm, holder, false);
+                g.name = "SteeringWheel";
+                g.transform.localPosition = new Vector3(wx, cellSize * 0.3f, cellSize * 0.85f);
+                g.transform.localScale = Vector3.one * cellSize * 0.5f;
+            }
+        }
+    }
+
+    static Transform Ball(Transform parent, string name, Material m, Vector3 pos, Vector3 size)
+    {
+        var g = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        g.name = name;
+        Object.Destroy(g.GetComponent<Collider>());
+        g.transform.SetParent(parent, false);
+        g.transform.localPosition = pos;
+        g.transform.localScale = size;
+        g.GetComponent<Renderer>().sharedMaterial = m;
+        return g.transform;
+    }
+
     static Transform Box(Transform parent, string name, Material m, Vector3 pos, Vector3 size, Vector3 euler = default)
     {
         var g = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -841,7 +1131,30 @@ public static class CarShell
     {
         float l = e[1] ? -0.5f + C : -0.5f, r = e[0] ? 0.5f - C : 0.5f;
         float z = (front ? 1f : -1f) * 0.53f;
-        if (eq.bumper)   // 裝了保險桿：粗一點的鍍鉻保險桿
+        if (front && eq.guard == 3)   // 鏟雪板：車頭一片往前斜的黃色大鏟子
+        {
+            Box(shell, "Plow", yellowMat, new Vector3((l + r) * 0.5f, -0.22f, z * 1.25f), new Vector3(r - l + 0.1f, 0.5f, 0.06f), new Vector3(-25f, 0f, 0f));
+            Box(shell, "PlowArm", blackMat, new Vector3((l + r) * 0.5f, -0.3f, z * 1.08f), new Vector3(0.12f, 0.1f, 0.2f));
+        }
+        else if (front && eq.guard == 4)   // 雷射：一道紅光＋兩端的發射器
+        {
+            Box(shell, "LaserBeam", laserMat, new Vector3((l + r) * 0.5f, -0.2f, z * 1.12f), new Vector3(r - l + 0.02f, 0.04f, 0.04f));
+            Box(shell, "LaserEmitter", blackMat, new Vector3((l + r) * 0.5f, -0.2f, z * 1.04f), new Vector3(0.14f, 0.12f, 0.1f));
+        }
+        else if (front && eq.guard == 5)   // 橡皮鴨鴨：每一格車頭坐一隻黃色小鴨
+        {
+            var duck = new GameObject("Duck").transform;
+            duck.SetParent(shell, false);
+            duck.localPosition = new Vector3((l + r) * 0.5f, -0.28f, z * 1.15f);
+            Ball(duck, "DuckBody", yellowMat, Vector3.zero, new Vector3(0.36f, 0.26f, 0.4f));
+            Ball(duck, "DuckHead", yellowMat, new Vector3(0f, 0.2f, 0.1f), Vector3.one * 0.22f);
+            Box(duck, "DuckBeak", orangeMat, new Vector3(0f, 0.18f, 0.23f), new Vector3(0.12f, 0.04f, 0.1f));
+            Ball(duck, "DuckEyeL", blackMat, new Vector3(-0.07f, 0.25f, 0.19f), Vector3.one * 0.04f);
+            Ball(duck, "DuckEyeR", blackMat, new Vector3(0.07f, 0.25f, 0.19f), Vector3.one * 0.04f);
+        }
+        else if (eq.guard == 1)   // 防刮桿：前後多一條薄薄的黑色橡膠條
+            Box(shell, "Bumper", blackMat, new Vector3((l + r) * 0.5f, hasLamp ? -0.33f : -0.21f, z * 1.03f), new Vector3(r - l + 0.02f, hasLamp ? 0.14f : 0.24f, 0.12f));
+        else if (eq.guard == 2)   // 防撞鋼管：粗一點的鍍鉻保險桿
             Box(shell, "Bumper", chromeMat, new Vector3((l + r) * 0.5f, hasLamp ? -0.32f : -0.2f, z * 1.06f), new Vector3(r - l + 0.02f, hasLamp ? 0.18f : 0.28f, 0.16f));
         else
             Box(shell, "Bumper", blackMat, new Vector3((l + r) * 0.5f, hasLamp ? -0.34f : -0.22f, z), new Vector3(r - l, hasLamp ? 0.12f : 0.2f, 0.08f));

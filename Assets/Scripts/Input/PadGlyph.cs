@@ -164,10 +164,14 @@ public static class PadGlyph
     /// <summary>鍵盤按鍵的圖示（米白鍵帽＋墨線，上面寫字）；寬度跟著字變。</summary>
     public static RectTransform MakeKey(Transform parent, string label, float size)
     {
+        // 深色鍵帽＋白字（跟手把按鍵同一種風格），底下一層影子
         var root = UiKit.NewUI("Key_" + label, parent);
-        var bg = Img(root, "Bg", UiKit.InkSprite, new Color(0.97f, 0.95f, 0.9f));
+        var sh = Img(root, "Shadow", UiKit.InkSprite, new Color(0f, 0f, 0f, 0.4f));
+        UiKit.Stretch(sh.rectTransform);
+        sh.rectTransform.offsetMin = new Vector2(2f, -2f); sh.rectTransform.offsetMax = new Vector2(2f, -2f);
+        var bg = Img(root, "Bg", UiKit.InkSprite, Key);
         UiKit.Stretch(bg.rectTransform);
-        var t = Txt(root, label, Ink, size * (label.Length > 1 ? 0.42f : 0.56f));
+        var t = Txt(root, label, Color.white, size * (label.Length > 1 ? 0.42f : 0.56f));
         float w = Mathf.Max(size, t.preferredWidth + size * 0.45f);
         root.sizeDelta = new Vector2(w, size);
         return root;
@@ -309,20 +313,20 @@ public static class PadGlyph
         }
     }
 
-    /// <summary>滑鼠：米白圓角身體，按的那一邊（左鍵／右鍵）塗綠。</summary>
+    /// <summary>滑鼠：深色圓角身體，按的那一邊（左鍵／右鍵）塗綠。</summary>
     static void MouseIcon(RectTransform r, bool left)
     {
-        var body = Img(r, "Body", UiKit.InkSprite, new Color(0.97f, 0.95f, 0.9f));
+        var body = Img(r, "Body", UiKit.InkSprite, Key);
         UiKit.Stretch(body.rectTransform);
         var btn = Img(r, "Btn", null, new Color(0.36f, 0.80f, 0.42f));
         var br = btn.rectTransform;
         br.anchorMin = new Vector2(left ? 0.18f : 0.52f, 0.55f);
         br.anchorMax = new Vector2(left ? 0.48f : 0.82f, 0.86f);
         br.offsetMin = br.offsetMax = Vector2.zero;
-        var mid = Img(r, "Mid", null, Ink);
+        var mid = Img(r, "Mid", null, new Color(1f, 1f, 1f, 0.8f));
         mid.rectTransform.anchorMin = new Vector2(0.49f, 0.52f); mid.rectTransform.anchorMax = new Vector2(0.51f, 0.9f);
         mid.rectTransform.offsetMin = mid.rectTransform.offsetMax = Vector2.zero;
-        var line = Img(r, "Line", null, Ink);
+        var line = Img(r, "Line", null, new Color(1f, 1f, 1f, 0.8f));
         line.rectTransform.anchorMin = new Vector2(0.1f, 0.52f); line.rectTransform.anchorMax = new Vector2(0.9f, 0.54f);
         line.rectTransform.offsetMin = line.rectTransform.offsetMax = Vector2.zero;
     }
@@ -341,10 +345,10 @@ public static class PadGlyph
             c.anchorMin = c.anchorMax = new Vector2(0.5f, 0.5f);
             c.sizeDelta = new Vector2(k, k);
             c.anchoredPosition = pos[i];
-            var bg = Img(c, "Bg", UiKit.InkSprite, new Color(0.97f, 0.95f, 0.9f));
+            var bg = Img(c, "Bg", UiKit.InkSprite, Key);
             UiKit.Stretch(bg.rectTransform);
             bg.pixelsPerUnitMultiplier = 4f;
-            var tri = Img(c, "Arrow", Triangle, Ink);
+            var tri = Img(c, "Arrow", Triangle, Color.white);
             tri.rectTransform.anchorMin = tri.rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
             tri.rectTransform.sizeDelta = new Vector2(k * 0.46f, k * 0.46f);
             tri.rectTransform.localRotation = Quaternion.Euler(0f, 0f, rot[i]);
@@ -363,10 +367,10 @@ public static class PadGlyph
             c.anchorMin = c.anchorMax = new Vector2(0.5f, 0.5f);
             c.sizeDelta = new Vector2(k, k);
             c.anchoredPosition = new Vector2((i == 0 ? -1f : 1f) * (k + gap) * 0.5f, 0f);
-            var bg = Img(c, "Bg", UiKit.InkSprite, new Color(0.97f, 0.95f, 0.9f));
+            var bg = Img(c, "Bg", UiKit.InkSprite, Key);
             UiKit.Stretch(bg.rectTransform);
             bg.pixelsPerUnitMultiplier = 4f;
-            var tri = Img(c, "Arrow", Triangle, Ink);
+            var tri = Img(c, "Arrow", Triangle, Color.white);
             tri.rectTransform.anchorMin = tri.rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
             tri.rectTransform.sizeDelta = new Vector2(k * 0.46f, k * 0.46f);
             tri.rectTransform.localRotation = Quaternion.Euler(0f, 0f, rot[i]);

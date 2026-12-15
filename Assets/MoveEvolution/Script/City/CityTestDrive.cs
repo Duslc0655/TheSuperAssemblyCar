@@ -30,6 +30,7 @@ public class CityTestDrive : MonoBehaviour
 
     Canvas canvas;
     GameObject drivePrompts;   // 手把的駕駛提示（開車時才顯示）
+    GameObject driveKeys;      // 同一個位置：鍵盤的駕駛提示
     Text modeText, statusText;
     Button modeBtn;
     FactoryExitCutscene cutscene;
@@ -208,6 +209,7 @@ public class CityTestDrive : MonoBehaviour
         }
 
         if (drivePrompts != null && drivePrompts.activeSelf != (PlayerVehicleInput.ActiveCount > 0)) drivePrompts.SetActive(PlayerVehicleInput.ActiveCount > 0);
+        if (driveKeys != null && driveKeys.activeSelf != (PlayerVehicleInput.ActiveCount > 0)) driveKeys.SetActive(PlayerVehicleInput.ActiveCount > 0);
 
         if (traffic == null) traffic = FindFirstObjectByType<CityTraffic>();
         if (traffic != null) traffic.keepClearOf = CarTransform;
@@ -230,7 +232,7 @@ public class CityTestDrive : MonoBehaviour
             string s = "";
             if (car == null) s = "車子無法生成（藍圖有問題）";
             else if (level != null) s = "";
-            else if (!car.IsOperational) s = "車子不能開了：" + (car.EngineCount == 0 ? "主車體沒有引擎" : "主車體沒有輪胎") + "\n按 R 放回車道，或按 Esc 回車廠修改";
+            else if (!car.IsOperational) s = "車子不能開了：" + (car.EngineCount == 0 ? "主車體沒有引擎" : "主車體沒有輪胎") + (GamepadNav.PadMode ? "\n按三角鍵放回車道，或按 Options 回車廠修改" : "\n按 R 放回車道，或按 Esc 回車廠修改");   // 跟著現在用手把還是鍵盤
             else if (npc && ai != null && ai.WaitingAtJunction) s = "NPC：路口有其他方向的車，等待中";
             statusText.text = s;
         }
@@ -264,7 +266,7 @@ public class CityTestDrive : MonoBehaviour
         UiKit.Anchor((RectTransform)modeBtn.transform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -10f), new Vector2(340f, 54f));
         modeText = modeBtn.GetComponentInChildren<Text>();
         modeBtn.onClick.AddListener(ToggleMode);
-        PadGlyph.Badge(modeBtn, PadBtn.View, 34f);
+        PadGlyph.Badges(modeBtn, PadBtn.View, "N", 34f);
 
         const string K = "<color=#ffd27a>";
         var help = UiKit.Label(pr, "Help",
@@ -273,10 +275,10 @@ public class CityTestDrive : MonoBehaviour
         help.supportRichText = true;
         UiKit.Anchor(help.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(14f, 8f), new Vector2(200f, 52f));
 
-        var back = UiKit.Button(pr, "BackBtn", "Esc 回車廠", 20, new Color(0.80f, 0.20f, 0.18f, 1f));
+        var back = UiKit.Button(pr, "BackBtn", "回車廠", 20, new Color(0.80f, 0.20f, 0.18f, 1f));   // 按鍵畫在角落（手把 Options／鍵盤 Esc）
         UiKit.Anchor((RectTransform)back.transform, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-10f, 12f), new Vector2(140f, 44f));
         back.onClick.AddListener(Back);
-        PadGlyph.Badge(back, PadBtn.Start, 32f);
+        PadGlyph.Badges(back, PadBtn.Start, "Esc", 32f);
         // 手把：左下那行按鍵說明換成圖示提示
         PadOnly.Add(help.gameObject, true);
         var pp = new PadPrompts(pr, "PadPrompts", 32f, 0f);
@@ -294,6 +296,16 @@ public class CityTestDrive : MonoBehaviour
             new PadPrompts.Item("油門", PadBtn.RT), new PadPrompts.Item("煞車／倒車", PadBtn.LT), new PadPrompts.Item("轉向", PadBtn.LStick),
             new PadPrompts.Item("手煞車", PadBtn.A), new PadPrompts.Item("視角", PadBtn.RStick) });
         drivePrompts = dp.root.gameObject;
+
+        // 鍵盤：同一個位置的駕駛提示
+        var dk = new PadPrompts(canvas.transform, "DriveKeys", 34f, 1f, false);
+        dk.root.anchorMin = dk.root.anchorMax = new Vector2(1f, 0f);
+        dk.root.sizeDelta = new Vector2(0f, 38f);
+        dk.root.anchoredPosition = new Vector2(-48f, 56f);
+        dk.Set(new List<PadPrompts.Item> {
+            new PadPrompts.Item("油門", new[] { "W" }), new PadPrompts.Item("煞車／倒車", new[] { "S" }), new PadPrompts.Item("轉向", new[] { "A", "D" }),
+            new PadPrompts.Item("手煞車", new[] { "Space" }) });
+        driveKeys = dk.root.gameObject;
 
         statusText = UiKit.Label(canvas.transform, "Status", "", 28, FontStyle.Bold, new Color(1f, 0.75f, 0.4f));
         UiKit.Anchor(statusText.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, level != null ? -200f : -30f), new Vector2(900f, 90f));

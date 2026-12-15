@@ -130,7 +130,7 @@ public class TitleScreen : MonoBehaviour
         titleT.color = new Color(1f, 0.86f, 0.25f, 1f);
         titleT.rectTransform.localRotation = Quaternion.Euler(0, 0, 3f);
         foreach (var o in titleT.GetComponents<Outline>()) Destroy(o);
-        var ol = titleT.gameObject.AddComponent<Outline>(); ol.effectColor = UiKit.Ink; ol.effectDistance = new Vector2(6f, -6f);
+        InkOutline(titleT, 6f);
         var sh = titleT.gameObject.AddComponent<Shadow>(); sh.effectColor = new Color(0.85f, 0.25f, 0.18f, 1f); sh.effectDistance = new Vector2(10f, -12f);
 
         // 紅色標籤：中文副標
@@ -152,7 +152,17 @@ public class TitleScreen : MonoBehaviour
         pressText = UiKit.Label(root, "PressAnyKey", startLabel, 56, FontStyle.Normal, Color.white);
         UiKit.Anchor(pressText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -290), new Vector2(1200, 120));
         foreach (var o in pressText.GetComponents<Outline>()) Destroy(o);
-        var pol = pressText.gameObject.AddComponent<Outline>(); pol.effectColor = UiKit.Ink; pol.effectDistance = new Vector2(4f, -4f);
+        InkOutline(pressText, 4f);
+    }
+
+    // 粗墨線：Outline 只往四個斜角偏移，線一粗字的上下左右就會有縫。
+    // 再補「上下」「左右」兩層，八個方向都蓋到，邊框才是一整圈連起來的。
+    static void InkOutline(Text t, float d)
+    {
+        float k = d * 0.75f;
+        var a = t.gameObject.AddComponent<Outline>(); a.effectColor = UiKit.Ink; a.effectDistance = new Vector2(k, -k);
+        var b = t.gameObject.AddComponent<Outline>(); b.effectColor = UiKit.Ink; b.effectDistance = new Vector2(d, 0f);
+        var c = t.gameObject.AddComponent<Outline>(); c.effectColor = UiKit.Ink; c.effectDistance = new Vector2(0f, d);
     }
 
     void Update()

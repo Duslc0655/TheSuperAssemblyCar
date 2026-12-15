@@ -1,10 +1,10 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
 /// NPC 車輛的損毀外觀（SimpleVehicle 建立時自動加上）：
 ///   每次被撞：撞到的地方車身真的凹進去（改網格頂點，撞越大力凹越深、可以累積）、噴出車漆碎片
-///   報廢時：玻璃碎片、1～2 顆輪子飛出去、冒黑煙（撞很大力還會起小火）、機車／腳踏車的騎士被甩下車
+///   報廢時：玻璃碎片、1～2 顆輪子飛出去、冒黑煙（撞很大力還會起小火；腳踏車不冒煙不起火）、機車／腳踏車的騎士被甩下車
 /// 只影響外觀，報廢的判定還是 SimpleVehicle 原本的（撞擊速度變化 > crashDeltaV）。
 /// 碎片和飛出去的輪子過幾秒會自己消失；整台車由 CityTraffic 照原本的規則回收。
 /// </summary>
@@ -16,9 +16,12 @@ public class NpcDamage : MonoBehaviour
     const float MaxTotalDent = 1.2f;    // 整台車累積最多凹多少（避免穿模）
     const float MinDvForEffects = 1.2f; // 小於這個撞擊就當作擦到，不處理
     const float DebrisLife = 6f;
-    const int MaxDebris = 150;          // 全場碎片上限：超過就先清掉最舊的（車流一多才不會卡）
+    const int MaxDebris = 250;          // 全場碎片上限：超過就先清掉最舊的（車流一多才不會卡）
 
     static readonly Queue<GameObject> live = new Queue<GameObject>();
+
+    // 有救護拖吊勤務時，報廢現場的東西留著等人來收；沒有就照原本幾秒後消失
+    static float Life(float normal, bool scene) => scene && RescueService.Active ? RescueService.LooseLife : normal;
 
     static void Track(GameObject g)
     {
@@ -108,6 +111,7 @@ public class NpcDamage : MonoBehaviour
     }
 
     bool TwoWheel => car != null && car.TwoWheel;
+    bool IsBicycle => car != null && car.spec.kind == VehicleKind.Bicycle;
 
     /// <summary>SimpleVehicle.Wreck 呼叫：報廢的大場面。</summary>
     public void OnWreck()
@@ -119,20 +123,20 @@ public class NpcDamage : MonoBehaviour
         float dv = hasLast ? lastDv : 6f;
 
         // 玻璃碎片
-        Debris(point + Vector3.up * 0.6f, outDir + Vector3.up, new Color(0.7f, 0.9f, 1f, 1f), 12, 0.05f, 0.12f, dv);
+        Debris(point + Vector3.up * 0.6f, outDir + Vector3.up, new Color(0.7f, 0.9f, 1f, 1f), 12, 0.05f, 0.12f, dv, true);
 
         // 輪子飛出去：離撞擊點最近的 1～2 顆（兩輪車掉一顆）
         // 兩輪車很脆：一撞至少噴一顆輪子，大力兩顆都飛；車殼碎片多噴一些
         int drop = wheels.Count >= 4 ? (dv > 8f ? 2 : 1) : (dv > 6f ? 2 : 1);
-        if (TwoWheel) Debris(point, outDir + Vector3.up, paint, 14, 0.08f, 0.22f, Mathf.Max(dv, 4f));
+        if (TwoWheel) Debris(point, outDir + Vector3.up, paint, 14, 0.08f, 0.22f, Mathf.Max(dv, 4f), true);
         wheels.Sort((a, b) => (a.position - point).sqrMagnitude.CompareTo((b.position - point).sqrMagnitude));
         for (int i = 0; i < drop && i < wheels.Count; i++) DetachWheel(wheels[i], outDir, dv);
 
         // 騎士被甩下車
         if (rider != null) Throw(rider, outDir, Mathf.Max(dv, TwoWheel ? 5f : 0f));
 
-        // 冒煙、起火
-        Smoke(dv > 9f);
+        // 冒煙、起火（腳踏車不冒黑煙、不起火）
+        if (!IsBicycle) Smoke(dv > 9f);
     }
 
     // ───────── 凹陷 ─────────
@@ -177,7 +181,7 @@ public class NpcDamage : MonoBehaviour
         return debrisMat;
     }
 
-    void Debris(Vector3 point, Vector3 outDir, Color col, int count, float sizeMin, float sizeMax, float dv)
+    void Debris(Vector3 point, Vector3 outDir, Color col, int count, float sizeMin, float sizeMax, float dv, bool scene = false)
     {
         var mpb = new MaterialPropertyBlock();
         mpb.SetColor("_BaseColor", col);
@@ -199,7 +203,7 @@ public class NpcDamage : MonoBehaviour
             Vector3 v = (outDir.normalized + Random.insideUnitSphere * 0.7f + Vector3.up * 0.6f).normalized * Random.Range(2f, 2f + dv * 0.8f);
             body.linearVelocity = carVel * 0.5f + v;
             body.angularVelocity = Random.insideUnitSphere * 15f;
-            Destroy(g, DebrisLife + Random.value * 2f);
+            Destroy(g, Life(DebrisLife + Random.value * 2f, scene));
             Track(g);
         }
     }
@@ -225,7 +229,7 @@ public class NpcDamage : MonoBehaviour
         Vector3 side = Vector3.Dot(w.position - transform.position, transform.right) >= 0f ? transform.right : -transform.right;
         body.linearVelocity = vel + (side + outDir.normalized * 0.5f + Vector3.up * 0.8f).normalized * Random.Range(3f, 3f + dv * 0.5f);
         body.angularVelocity = transform.right * Random.Range(-25f, 25f) + Random.insideUnitSphere * 5f;
-        Destroy(w.gameObject, DebrisLife + 4f);
+        Destroy(w.gameObject, Life(DebrisLife + 4f, true));
     }
 
     void Throw(Transform t, Vector3 outDir, float dv)
@@ -241,7 +245,7 @@ public class NpcDamage : MonoBehaviour
         // 慣性往前飛＋被撞的方向＋往上拋（摔車那種翻滾）
         body.linearVelocity = vel * 1.05f + transform.forward * 1.5f + (outDir.normalized + Vector3.up * 1.6f).normalized * Random.Range(3f, 3f + dv * 0.45f);
         body.angularVelocity = transform.right * Random.Range(6f, 10f) + Random.insideUnitSphere * 4f;
-        Destroy(t.gameObject, DebrisLife + 6f);
+        Destroy(t.gameObject, Life(DebrisLife + 6f, true));
     }
 
     // ───────── 煙、火 ─────────

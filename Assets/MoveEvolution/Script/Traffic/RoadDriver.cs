@@ -39,10 +39,22 @@ public class RoadDriver : MonoBehaviour
     public float stuckBeforeReverse = 2.5f; // 停住超過幾秒（不是在等路口）就倒車脫困
     public float reverseTime = 1.3f;
     public bool debugDraw = false;
+    [Header("緊急車輛")]
+    [Tooltip("救護拖吊車：路口直接進、不用等")]
+    public bool emergency;
+    float yieldTarget, yieldShift;       // 讓道：往右偏多少（公尺）
+    float yieldLimitKmh = -1f;           // 讓道時的速限，< 0 = 沒在讓
+    // 借道：前面是停在路上的事故車（救護拖吊車則是任何堵住的車），對向又沒車，就往左借對向車道繞過去
+    const float PassWidth = 3.6f;
+    float passShift, passTarget, blockedFor;
+    Transform passing;
 
     public RoadRoute Route => route;
     public bool WaitingAtJunction { get; private set; }
     public float StuckTime { get; private set; }
+    /// <summary>前方擋路的車（剛體）和距離：救護拖吊車用來判斷是不是被事故車擋住。</summary>
+    public Rigidbody Blocker { get; private set; }
+    public float Gap => gap;
 
     IVehicleController ctrl;
     RoadRoute route;
@@ -97,8 +109,8 @@ public class RoadDriver : MonoBehaviour
     {
         switch (k)
         {
-            case VehicleKind.Bicycle: return 0.88f;
-            case VehicleKind.Motorcycle: return 0.68f;
+            case VehicleKind.Bicycle: return 0.78f;      // 原本 0.88：太貼路緣，轉角常擦到人行道
+            case VehicleKind.Motorcycle: return 0.62f;   // 原本 0.68
             default: return 0.5f;
         }
     }
@@ -132,6 +144,8 @@ public class RoadDriver : MonoBehaviour
         float limit = Mathf.Min(profile.maxSpeedKmh, speedLimitKmh);
         if (externalLimitKmh > 0f) limit = Mathf.Min(limit, externalLimitKmh);
         float topMs = Mathf.Max(0.5f, limit / 3.6f * speedFactor);
+        if (yieldLimitKmh >= 0f) topMs = Mathf.Min(topMs, Mathf.Max(0.05f, yieldLimitKmh / 3.6f));
+        if (Mathf.Abs(passShift - passTarget) > 0.5f) topMs = Mathf.Min(topMs, 2.5f);   // 切出去、切回來的時候慢慢開
 
         // 1) 目標點（前視距離隨速度變大）
         float ld = Mathf.Clamp(v * lookaheadGain + 2.5f, 3f, lookaheadMax);
@@ -142,7 +156,17 @@ public class RoadDriver : MonoBehaviour
             else break;
         }
         route.Trim(targetIndex);
-        Vector3 to = route.Point(targetIndex) - pos; to.y = 0;
+        // 讓道：目標點往右偏
+        yieldShift = Mathf.MoveTowards(yieldShift, yieldTarget, 1.2f * dt);
+        passShift = Mathf.MoveTowards(passShift, passTarget, 2.5f * dt);
+        Vector3 tp = route.Point(targetIndex);
+        float latShift = LaneShift;
+        if (Mathf.Abs(latShift) > 0.01f)
+        {
+            Vector3 pd = route.Point(targetIndex + 1) - tp; pd.y = 0f;
+            if (pd.sqrMagnitude > 1e-4f) tp += Vector3.Cross(Vector3.up, pd.normalized) * latShift;
+        }
+        Vector3 to = tp - pos; to.y = 0;
         float dist = Mathf.Max(0.1f, to.magnitude);
         float alpha = Vector3.SignedAngle(fwd, to, Vector3.up) * Mathf.Deg2Rad;
 
@@ -162,7 +186,7 @@ public class RoadDriver : MonoBehaviour
 
         // 4) 感測前方的車
         senseTimer -= dt;
-        if (senseTimer <= 0f) { senseTimer = senseInterval; Sense(body, v); SenseStatic(body, pos, to / dist, v); }
+        if (senseTimer <= 0f) { senseTimer = senseInterval; Sense(body, v); SenseStatic(body, pos, to / dist, v); UpdateYield(pos, fwd); UpdatePass(pos, fwd); UpdateGhost(pos, fwd); }
         float g = gap, lv = leaderSpeed;
         if (wallGap < g) { g = wallGap; lv = 0f; }
 
@@ -189,7 +213,7 @@ public class RoadDriver : MonoBehaviour
         if (g < 0.8f && v < 0.5f) { throttle = 0f; brake = 1f; }
 
         // 7) 脫困：卡在牆邊/柱子/車頭歪掉，就打反方向倒車一下再走
-        bool stopped = Mathf.Abs(v) < 0.4f && !WaitingAtJunction;
+        bool stopped = Mathf.Abs(v) < 0.4f && !WaitingAtJunction && yieldLimitKmh < 0f;   // 讓道停下來不算卡住
         stuckClock = stopped || reverseTimer > 0f ? stuckClock + dt : 0f;
         if (reverseCooldown > 0f) reverseCooldown -= dt;
         bool blockedByCar = gap < 4f;   // 前面是車就乖乖等（塞車），不倒車
@@ -269,7 +293,7 @@ public class RoadDriver : MonoBehaviour
         float brakeDist = v * v / (2f * profile.brake * 0.6f) + 6f;
         if (dStop > brakeDist) { waitTimer = 0f; return float.MaxValue; }
 
-        bool force = waitTimer > junctionPatience;
+        bool force = emergency || waitTimer > junctionPatience;
         if (net.TryEnter(c.node, this, c.approach, force))
         {
             held.Add(c.node);
@@ -289,6 +313,197 @@ public class RoadDriver : MonoBehaviour
     }
 
     static float Flat(Vector3 v) { v.y = 0f; return v.magnitude; }
+
+    // 後面有同方向的救護拖吊車開過來：往右靠、放慢，很近就停下來讓它過
+    void UpdateYield(Vector3 pos, Vector3 fwd)
+    {
+        yieldTarget = 0f; yieldLimitKmh = -1f;
+        if (emergency) return;
+        var units = RescueService.Units;
+        for (int i = 0; i < units.Count; i++)
+        {
+            var u = units[i];
+            if (u == null || u.IsChildOf(transform)) continue;
+            if (!Driving(u)) continue;                                  // 停著作業、等門的不用讓
+            Vector3 rel = u.position - pos; rel.y = 0f;
+            float d = rel.magnitude;
+            if (d > 40f) continue;
+            if (Vector3.Dot(rel, fwd) > -1f) continue;                // 要真的在後面開過來（旁邊、前面都不用讓）
+            Vector3 uf = u.forward; uf.y = 0f;
+            if (uf.sqrMagnitude < 1e-4f || Vector3.Dot(uf.normalized, fwd) < 0.5f) continue;   // 不同方向
+            if (Mathf.Abs(Vector3.Dot(rel, Vector3.Cross(Vector3.up, fwd))) > 5f) continue;  // 不同條路
+            yieldTarget = profile.size.x < 1.2f ? 0.3f : 1.6f;          // 兩輪車本來就貼邊
+            // 停著就沒辦法轉向：先慢慢開、往右靠好了才停
+            bool shifted = Mathf.Abs(yieldShift - yieldTarget) < 0.15f;
+            yieldLimitKmh = d < 15f ? (shifted ? 0f : 6f) : 12f;
+            return;
+        }
+        // 對向的救護拖吊車借道開過來：往右靠、放慢
+        for (int i = 0; i < units.Count; i++)
+        {
+            var u = units[i];
+            if (u == null || !Driving(u)) continue;
+            Vector3 rel = u.position - pos; rel.y = 0f;
+            float d = rel.magnitude;
+            if (d > 40f || Vector3.Dot(rel, fwd) < 0f) continue;
+            Vector3 uf = u.forward; uf.y = 0f;
+            if (uf.sqrMagnitude < 1e-4f || Vector3.Dot(uf.normalized, fwd) > -0.5f) continue;
+            if (Mathf.Abs(Vector3.Dot(rel, Vector3.Cross(Vector3.up, fwd))) > 8f) continue;
+            yieldTarget = profile.size.x < 1.2f ? 0.3f : 1.6f;
+            yieldLimitKmh = 15f;
+            return;
+        }
+    }
+
+    float LaneShift => yieldShift - passShift;
+
+    // 救護拖吊車有在開（> 2 m/s）才需要讓
+    static bool Driving(Transform u)
+    {
+        var r = u.GetComponent<Rigidbody>();
+        return r != null && r.linearVelocity.magnitude > 2f;
+    }
+
+    // 停在車道上作業／等待的救護拖吊車：跟事故車一樣當成路障，可以借道繞過
+    static bool IsParkedTow(Transform t)
+    {
+        if (t == null || t.GetComponentInParent<TowUnit>() == null) return false;
+        var r = t.GetComponentInParent<Rigidbody>();
+        return r != null && r.linearVelocity.magnitude < 0.5f;
+    }
+
+    // 緊急車輛被一般車堵住超過 2 秒：直接穿過去（關掉彼此的碰撞、感測也不看它們），避免互相讓來讓去卡死。
+    // 離開那些車一段距離後碰撞再打開。事故車不會穿，交給救護拖吊車收或借道繞過。
+    bool ghost, ghostAll;   // ghostAll：連事故車也穿（平台滿了收不了、又繞不過去的時候）
+    float ghostWait, ghostClear;
+    Collider selfCol;
+    readonly System.Collections.Generic.List<Collider> ghosted = new System.Collections.Generic.List<Collider>();
+
+    void UpdateGhost(Vector3 pos, Vector3 fwd)
+    {
+        if (!emergency) return;
+        if (selfCol == null) selfCol = GetComponent<Collider>();
+        bool jammed = Blocker != null && gap < 10f && leaderSpeed < 0.5f;
+        bool wreck = jammed && IsWreck(Blocker.transform);
+        ghostWait = jammed ? ghostWait + senseInterval : 0f;
+        if (!ghost && ghostWait > (wreck ? 5f : 2f)) { ghost = true; ghostAll = wreck; ghostClear = 0f; ghostWait = 0f; }
+        else if (ghost && !ghostAll && wreck && ghostWait > 5f) { ghostAll = true; ghostWait = 0f; }   // 穿車流途中又被事故車擋住
+        if (ghost && selfCol != null)
+        {
+            Vector3 half = new Vector3(profile.size.x * 0.5f + 0.6f, profile.size.y * 0.5f, profile.size.z * 0.5f + 5f);
+            int n = Physics.OverlapBoxNonAlloc(pos + fwd * 4f, half, passBuf, Quaternion.LookRotation(fwd, Vector3.up), ~0, QueryTriggerInteraction.Ignore);
+            bool any = false;
+            for (int i = 0; i < n; i++)
+            {
+                var c = passBuf[i];
+                var rb = c.attachedRigidbody;
+                if (rb == null || rb.transform.IsChildOf(transform) || TowCargo.Is(rb.transform)) continue;
+                if (!ghostAll && IsWreck(rb.transform)) continue;
+                if (!ghosted.Contains(c)) { Physics.IgnoreCollision(selfCol, c, true); ghosted.Add(c); }
+                any = true;
+            }
+            ghostClear = any ? 0f : ghostClear + senseInterval;
+            if (ghostClear > 3f) { ghost = false; ghostAll = false; }
+        }
+        for (int i = ghosted.Count - 1; i >= 0; i--)
+        {
+            var c = ghosted[i];
+            if (c == null) { ghosted.RemoveAt(i); continue; }
+            Vector3 d = c.bounds.center - pos; d.y = 0f;
+            if (d.magnitude > profile.size.z + 6f)
+            {
+                if (selfCol != null) Physics.IgnoreCollision(selfCol, c, false);
+                ghosted.RemoveAt(i);
+            }
+        }
+    }
+
+    static bool IsWreck(Transform t)
+    {
+        var sv = t != null ? t.GetComponentInParent<SimpleVehicle>() : null;
+        return sv != null && sv.Wrecked && !TowCargo.Is(t);
+    }
+
+    void UpdatePass(Vector3 pos, Vector3 fwd)
+    {
+        if (passing != null)
+        {
+            // 超過要繞的車：原車道前面空了才切回去（救護拖吊車堵在車陣裡會一台一台超）
+            if (Vector3.Dot(passing.position - pos, fwd) < -(profile.size.z * 0.5f + 6f))
+            {
+                Transform next = OwnLaneBlocker(pos, fwd);
+                if (next != null) passing = next;
+                else { passing = null; passTarget = 0f; }
+            }
+            return;
+        }
+        if (passing == null && passTarget > 0f) passTarget = 0f;   // 要繞的車不見了（被拖走）
+        bool slow = Blocker != null && gap < 12f && leaderSpeed < 0.5f;
+        bool can = slow && (IsWreck(Blocker.transform) || (!emergency && IsParkedTow(Blocker.transform)));
+        blockedFor = can ? blockedFor + senseInterval : 0f;
+        if (blockedFor < (emergency ? 1.5f : 1.0f)) return;
+        float need = PassNeeded(Blocker, pos, fwd);
+        if (!OncomingClear(pos, fwd, need)) return;
+        passing = Blocker.transform;
+        passTarget = need;
+        blockedFor = 0f;
+    }
+
+    static readonly Collider[] passBuf = new Collider[24];
+
+    // 對向車道前面 40 公尺內沒有會動的車才借道
+    // 要往左偏多少才繞得過：擋路的東西最左邊在哪，再加自己半個車寬和一點空隙
+    float PassNeeded(Rigidbody b, Vector3 pos, Vector3 fwd)
+    {
+        Vector3 right = Vector3.Cross(Vector3.up, fwd);
+        float leftMost = 0f;
+        bool any = false;
+        foreach (var c in b.GetComponentsInChildren<Collider>())
+        {
+            if (!c.enabled) continue;
+            Bounds bb = c.bounds;
+            for (int i = 0; i < 4; i++)
+            {
+                Vector3 corner = new Vector3(i % 2 == 0 ? bb.min.x : bb.max.x, 0f, i < 2 ? bb.min.z : bb.max.z);
+                Vector3 rel = corner - pos; rel.y = 0f;
+                float lat = Vector3.Dot(rel, right);
+                if (!any || lat < leftMost) { leftMost = lat; any = true; }
+            }
+        }
+        if (!any) return PassWidth;
+        return Mathf.Clamp(-leftMost + profile.size.x * 0.5f + 0.6f, 2f, 8f);
+    }
+
+    bool OncomingClear(Vector3 pos, Vector3 fwd, float shift)
+    {
+        Vector3 left = -Vector3.Cross(Vector3.up, fwd);
+        Vector3 c = pos + fwd * 22f + left * shift + Vector3.up * (profile.size.y * 0.1f);
+        Vector3 half = new Vector3(profile.size.x * 0.5f + 0.8f, profile.size.y * 0.45f, 21f);
+        int n = Physics.OverlapBoxNonAlloc(c, half, passBuf, Quaternion.LookRotation(fwd, Vector3.up), ~0, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < n; i++)
+        {
+            var rb = passBuf[i].attachedRigidbody;
+            if (rb == null || rb.transform.IsChildOf(transform) || TowCargo.Is(rb.transform)) continue;
+            if (IsWreck(rb.transform)) continue;
+            return false;
+        }
+        return true;
+    }
+
+    Transform OwnLaneBlocker(Vector3 pos, Vector3 fwd)
+    {
+        Vector3 c = pos + fwd * 9f + Vector3.up * (profile.size.y * 0.1f);
+        Vector3 half = new Vector3(profile.size.x * 0.5f, profile.size.y * 0.4f, 6f);
+        int n = Physics.OverlapBoxNonAlloc(c, half, passBuf, Quaternion.LookRotation(fwd, Vector3.up), ~0, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < n; i++)
+        {
+            var rb = passBuf[i].attachedRigidbody;
+            if (rb == null || rb.transform.IsChildOf(transform) || TowCargo.Is(rb.transform)) continue;
+            if (rb.linearVelocity.magnitude > 1f && !IsWreck(rb.transform)) continue;
+            if (IsWreck(rb.transform) || (!emergency && IsParkedTow(rb.transform))) return rb.transform;
+        }
+        return null;
+    }
 
     // 用射線找沒有剛體的東西（牆、路燈、柱子、圍欄）：兩側的用來往反方向修，正前方的當成要停的障礙
     static readonly RaycastHit[] rayBuf = new RaycastHit[8];
@@ -339,7 +554,7 @@ public class RoadDriver : MonoBehaviour
     // 沿路線往前掃，只把有剛體的東西（車子、方塊車）當成障礙
     void Sense(Transform body, float v)
     {
-        gap = float.MaxValue; leaderSpeed = 0f;
+        gap = float.MaxValue; leaderSpeed = 0f; Blocker = null;
         float range = Mathf.Min(senseRange, 8f + Mathf.Max(0f, v) * 3f);
         float step = 2f;
         Vector3 half = new Vector3(profile.size.x * 0.5f + 0.2f, profile.size.y * 0.4f, step * 0.5f + 0.1f);
@@ -360,7 +575,7 @@ public class RoadDriver : MonoBehaviour
             Quaternion rot = Quaternion.LookRotation(dir, Vector3.up);
             for (float s = 0f; s < len && travelled + s < range; s += step)
             {
-                Vector3 c = prev + dir * s;
+                Vector3 c = prev + dir * s + Vector3.Cross(Vector3.up, dir) * LaneShift;   // 讓道、借道時看的是偏過去的那條線
                 c.y = Mathf.Lerp(prev.y, next.y, s / len);
                 if (guard == 0) c.y = body.position.y;
                 else c.y += lift;
@@ -371,8 +586,10 @@ public class RoadDriver : MonoBehaviour
                     var orb = col.attachedRigidbody;
                     if (orb == null) continue;
                     if (col.transform.IsChildOf(transform)) continue;
+                    if (ghost && (ghostAll || !IsWreck(orb.transform))) continue;   // 緊急車輛穿過去中
                     gap = Mathf.Max(0f, travelled + s - 0.5f);
                     leaderSpeed = Mathf.Max(0f, Vector3.Dot(orb.linearVelocity, dir));
+                    Blocker = orb;
                     if (debugDraw) Debug.DrawLine(body.position, c, Color.red, senseInterval);
                     return;
                 }

@@ -273,6 +273,7 @@ public class RoadRoute
     bool curForward;
 
     public int goalNode = -1;     // >= 0 時往這個路口走，到了以後再隨機逛
+    public int goalEdge = -1;     // >= 0 時往這條路走（救護拖吊車開去事故現場、回車庫用），優先於 goalNode
     public RoadNetwork Network => net;
     public int CurrentEdge => curEdge;
 
@@ -437,6 +438,12 @@ public class RoadRoute
 
         Vector3 inDir = DirInto(curEdge, curForward);
         float[] goalDist = goalNode >= 0 && goalNode != node ? net.DistancesTo(goalNode) : null;
+        float[] ga = null, gb = null;
+        if (goalEdge >= 0 && goalEdge < net.EdgeCount)
+        {
+            ga = net.DistancesTo(net.Edge(goalEdge).a);
+            gb = net.DistancesTo(net.Edge(goalEdge).b);
+        }
 
         int best = -1; float bestScore = float.MinValue;
         foreach (int e in options)
@@ -449,7 +456,8 @@ public class RoadRoute
             if (ang > 150f) continue;   // 太急的迴轉不走
 
             float score;
-            if (goalDist != null) score = -(goalDist[far] + net.Edge(e).length);
+            if (ga != null) score = e == goalEdge ? 1e9f : -(Mathf.Min(ga[far], gb[far]) + net.Edge(e).length);
+            else if (goalDist != null) score = -(goalDist[far] + net.Edge(e).length);
             else
             {
                 score = Random.value * (ang < 30f ? 2f : 1f);

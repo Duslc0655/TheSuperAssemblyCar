@@ -402,6 +402,7 @@ public class LevelRunner : MonoBehaviour
         Success = success;
         FailReason = reason;
         FailDetail = detail;
+        if (!success) RescueService.ReportPlayer(this, reason);   // 撞車類的失敗：救護拖吊車會來把人跟車載走
 
         // 停車：NPC 交出控制權，玩家的輸入也關掉
         if (drive.AI != null) drive.AI.enabled = false;

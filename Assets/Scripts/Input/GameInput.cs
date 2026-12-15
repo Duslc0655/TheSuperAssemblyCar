@@ -27,6 +27,9 @@ public static class GameInput
     /// <summary>正在車名輸入框打字時，鍵盤快捷鍵都不算。</summary>
     static bool Typing => GUIUtility.keyboardControl != 0;
 
+    /// <summary>Ctrl 按住中（Ctrl+Z／Ctrl+Y 時，Z、C 不算上下層）。</summary>
+    public static bool CtrlHeld => K(Key.LeftCtrl) || K(Key.RightCtrl);
+
     public static float Dead(float v) => Mathf.Abs(v) < Deadzone ? 0f : Mathf.Sign(v) * (Mathf.Abs(v) - Deadzone) / (1f - Deadzone);
     public static Vector2 Dead(Vector2 v)
     {
@@ -130,10 +133,16 @@ public static class GameInput
     public static bool MenuBackPressed => PadCancelPressed;
     /// <summary>確定：手把 A、空白鍵（Enter 也可以，但不寫在操作指南）。滑鼠左鍵由各自的地方處理。</summary>
     public static bool PadPlacePressed => (!Typing && (KDown(Key.Space) || KDown(Key.Enter) || KDown(Key.NumpadEnter))) || PadDown(p => p.buttonSouth);
-    /// <summary>拆除：手把 X、E（滑鼠模式另外還有右鍵，在 GridBuilder 處理）。</summary>
-    public static bool PadRemovePressed => (!Typing && KDown(Key.E)) || PadDown(p => p.buttonWest);
-    /// <summary>拆除鍵按住中（長按全部拆除用）：E／手把 X（□）。</summary>
-    public static bool PadRemoveHeld => (!Typing && K(Key.E)) || (Pad != null && Pad.buttonWest.isPressed);
+    /// <summary>拆除：手把 X（鍵鼠是滑鼠右鍵，在 GridBuilder 處理）。</summary>
+    public static bool PadRemovePressed => PadDown(p => p.buttonWest);
+    /// <summary>拆除鍵按住中（手把長按全部拆除用）：手把 X（□）。</summary>
+    public static bool PadRemoveHeld => Pad != null && Pad.buttonWest.isPressed;
+    /// <summary>E：重置車庫（整台拆光，會先跳確認框）。</summary>
+    public static bool ResetGaragePressed => !Typing && !CtrlHeld && KDown(Key.E);
+    /// <summary>Ctrl+Z：上一步。</summary>
+    public static bool UndoPressed => !Typing && CtrlHeld && !K(Key.LeftShift) && !K(Key.RightShift) && KDown(Key.Z);
+    /// <summary>Ctrl+Y（或 Ctrl+Shift+Z）：下一步。</summary>
+    public static bool RedoPressed => !Typing && CtrlHeld && (KDown(Key.Y) || ((K(Key.LeftShift) || K(Key.RightShift)) && KDown(Key.Z)));
     /// <summary>轉向：手把 Y、Q（一個鍵輪流換：平放 → 前後立 → 左右立）。</summary>
     public static bool PadRotatePressed => (!Typing && KDown(Key.Q)) || PadDown(p => p.buttonNorth);
     public static bool PadDriverTogglePressed => (!Typing && KDown(Key.R)) || PadDown(p => p.rightStickButton);
@@ -163,7 +172,7 @@ public static class GameInput
         {
             var p = Pad;
             float v = p == null ? 0f : p.rightTrigger.ReadValue() - p.leftTrigger.ReadValue();
-            if (!Typing) { float k = (K(Key.C) ? 1f : 0f) - (K(Key.Z) ? 1f : 0f); if (Mathf.Abs(k) > Mathf.Abs(v)) v = k; }
+            if (!Typing && !CtrlHeld) { float k = (K(Key.C) ? 1f : 0f) - (K(Key.Z) ? 1f : 0f); if (Mathf.Abs(k) > Mathf.Abs(v)) v = k; }
             return v;
         }
     }
@@ -173,7 +182,7 @@ public static class GameInput
     {
         get
         {
-            var kb = Kb; if (kb == null || Typing) return false;
+            var kb = Kb; if (kb == null || Typing || CtrlHeld) return false;
             return kb.wKey.wasPressedThisFrame || kb.aKey.wasPressedThisFrame || kb.sKey.wasPressedThisFrame || kb.dKey.wasPressedThisFrame
                 || kb.upArrowKey.wasPressedThisFrame || kb.downArrowKey.wasPressedThisFrame || kb.leftArrowKey.wasPressedThisFrame || kb.rightArrowKey.wasPressedThisFrame
                 || kb.zKey.wasPressedThisFrame || kb.cKey.wasPressedThisFrame || kb.enterKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame;

@@ -427,20 +427,46 @@ public class BarrelHazard : Hazard
 }
 
 // ───────────────────────── 前車急煞（上班車潮） ─────────────────────────
+// 關卡一開始，前車就先停在路線上的車道裡等（挑離路口遠、接得上正確車道的位置，不會再生成後就往旁邊歪去撞）。
+// 玩家從後面開到 StartGap 以內，前車開始往前開，並配合玩家速度保持在前面；
+// 開到急煞點、玩家又跟在 BrakeGap 以內，就突然急煞。只對玩家發動一次，之後變成普通 NPC 自己逛，
+// 離玩家很遠又不在畫面裡時才清掉。
 public class SuddenStopHazard : Hazard
 {
     public override string Title => "上班車潮：前車急煞";
     public override Color MarkerColor => new Color(1f, 0.5f, 0.6f, 0.45f);
 
+    // 想調手感就改這幾個
+    const float RunUp = 45f;          // 前車停在急煞點前多遠的地方等
+    const float StartGap = 40f;       // 玩家在前車後方多近，前車開始往前開
+    const float BrakeGap = 30f;       // 到急煞點時玩家要跟在這距離內才急煞（太遠就放慢等玩家跟上）
+    const float CruiseKmh = 32f;      // 帶頭開的速度
+    const float BrakeHold = 3.5f;     // 急煞停住多久才變普通 NPC
+    const float GiveUpTime = 35f;     // 開出去這麼久都等不到時機，就直接急煞
+    const float RecycleDistance = 210f;
+
+    enum Phase { Waiting, Leading, Braking, Normal }
+
     SimpleVehicle lead;
     RoadDriver leadDriver;
-    int phase;      // 0 還沒出現、1 前車在開、2 急煞中、3 結束
+    Phase phase = Phase.Waiting;
     float timer;
-    float sBrake;
+    float sBrake, sLead;
+    int leadIdx;
+    readonly List<float> cum = new List<float>();
 
     protected override void Build()
     {
         sBrake = (sStart + sEnd) * 0.5f;
+        var pl = level.planned;
+        cum.Clear();
+        cum.Add(0f);
+        for (int i = 1; i < pl.Count; i++)
+        {
+            Vector3 d = pl[i] - pl[i - 1]; d.y = 0f;
+            cum.Add(cum[i - 1] + d.magnitude);
+        }
+        PlaceLead();
     }
 
     public override float NpcLimitAt(float s)
@@ -448,56 +474,233 @@ public class SuddenStopHazard : Hazard
         return (s > sStart - 30f && s < sEnd) ? 30f : 0f;
     }
 
-    protected override void Update()
+    // ───── 關卡開始就把前車停好 ─────
+    void PlaceLead()
     {
-        base.Update();
-        if (level == null || level.Finished) return;
-        if (phase == 0 && level.ProgressS > sStart - 55f && level.ProgressS < sBrake - 20f)
+        var spec = VehicleSpec.Get(VehicleKind.Sedan);
+        float want = Mathf.Max(20f, sBrake - RunUp);
+        // 從理想位置往前後找：離路口遠、接到的車道跟關卡路線一致、旁邊沒有別台車
+        for (int k = 0; k <= 30; k++)
         {
-            SpawnLead(level.ProgressS + 22f);
-            phase = 1;
+            float off = ((k + 1) / 2) * 2.5f * (k % 2 == 1 ? 1f : -1f);
+            float s = want + off;
+            if (s < 15f || s > sBrake - 12f) continue;
+            Vector3 p = level.PointAt(s), d = level.DirAt(s);
+            if (NearJunction(p, 8f)) continue;
+            int idx;
+            var route = RoadRoute.FromPosition(level.net, p, d, 0.5f, spec.size.x * 0.5f, out idx);
+            if (route == null) continue;
+            Vector3 q = route.Point(idx), qd = route.Point(idx + 1) - q;
+            qd.y = 0f;
+            if (qd.sqrMagnitude < 1e-4f) continue;
+            Vector3 rel = q - p; rel.y = 0f;
+            float lat = Mathf.Abs(Vector3.Dot(rel, Vector3.Cross(Vector3.up, d)));
+            if (lat > 1.2f || rel.magnitude > 6f || Vector3.Angle(qd, d) > 20f) continue;   // 接錯車道
+            if (HasBodyNear(q, 5f)) continue;
+            route.goalNode = level.goalNode;
+            if (!FollowsPlan(route, idx, sBrake - s + 15f)) continue;   // 路口選了別條路：換個位置
+            Spawn(spec, route, idx, s);
+            return;
         }
-        else if (phase == 1 && lead != null)
-        {
-            Vector3 b = level.PointAt(sBrake);
-            Vector3 d = lead.transform.position - b; d.y = 0f;
-            if (d.magnitude < 5f || timer > 25f)
-            {
-                phase = 2; timer = 0f;
-                leadDriver.enabled = false;
-                lead.SetInput(0f, 0f, 1f, false);
-                if (level.Hud != null) level.Hud.Banner("前車急煞！", new Color(1f, 0.3f, 0.2f));
-            }
-        }
-        else if (phase == 2 && lead != null)
-        {
-            lead.SetInput(0f, 0f, 1f, false);
-            if (timer > 3.5f) { phase = 3; leadDriver.enabled = true; }
-        }
-        else if (phase == 3 && lead != null && timer > 30f)
-        {
-            Destroy(lead.gameObject);
-        }
-        timer += Time.deltaTime;
+        Debug.LogWarning("[SuddenStopHazard] 路線上找不到適合停前車的位置，這次不發動前車急煞。");
+        phase = Phase.Normal;
     }
 
-    void SpawnLead(float s)
+    void Spawn(VehicleSpec spec, RoadRoute route, int idx, float s)
     {
-        Vector3 p = level.PointAt(s);
-        Vector3 d = level.DirAt(s);
-        var spec = VehicleSpec.Get(VehicleKind.Sedan);
-        p.y = LevelFx.GroundY(p, p.y) + spec.size.y * 0.5f + 0.05f;
-        lead = SimpleVehicle.Create(VehicleKind.Sedan, p, Quaternion.LookRotation(d, Vector3.up));
+        Vector3 pos = route.Point(idx);
+        Vector3 dir = route.Point(idx + 1) - pos; dir.y = 0f;
+        float y = pos.y;
+        RaycastHit hit;
+        if (Physics.Raycast(pos + Vector3.up * 2f, Vector3.down, out hit, 5f, ~0, QueryTriggerInteraction.Ignore)
+            && hit.collider.attachedRigidbody == null) y = hit.point.y;
+        pos.y = y + spec.size.y * 0.5f + 0.05f;
+
+        lead = SimpleVehicle.Create(VehicleKind.Sedan, pos, Quaternion.LookRotation(dir.normalized, Vector3.up));
+        lead.name = "NPC_SuddenStopLead";
         lead.transform.SetParent(transform, true);
         foreach (var r in lead.GetComponentsInChildren<Renderer>())
             if (r.sharedMaterial != null && r.sharedMaterial.HasProperty("_BaseColor") && r.sharedMaterial.GetColor("_BaseColor").b > 0.5f)
                 r.sharedMaterial.SetColor("_BaseColor", new Color(0.9f, 0.9f, 0.9f));
-        int idx;
-        var route = RoadRoute.FromPosition(level.net, p, d, 0.5f, spec.size.x * 0.5f, out idx);
-        route.goalNode = level.goalNode;
+
         leadDriver = lead.gameObject.AddComponent<RoadDriver>();
-        leadDriver.Init(lead, route, idx, RoadDriver.ProfileFor(spec));
-        leadDriver.speedLimitKmh = 32f;
+        leadDriver.Init(lead, route, idx + 1, RoadDriver.ProfileFor(spec));
+        leadDriver.speedLimitKmh = CruiseKmh;
+        leadDriver.enabled = false;                // 先停著等玩家
+        lead.SetInput(0f, 0f, 1f, false);
+
+        sLead = s;
+        leadIdx = IndexAt(s);
+        phase = Phase.Waiting;
+    }
+
+    // ───── 每格 ─────
+    protected override void Update()
+    {
+        base.Update();
+        if (lead == null || level == null) return;
+        timer += Time.deltaTime;
+        if (phase == Phase.Normal) { CleanupWhenDone(); return; }
+        if (level.Finished || lead.Wrecked) { BecomeNormal(); return; }   // 關卡結束、前車被撞壞：不演了
+
+        sLead = ProjectS(lead.transform.position);
+        float gap = sLead - level.ProgressS;        // 玩家在前車後方多遠（負的 = 玩家已經超過去）
+        bool playerOnRoute = level.OffRoute < 15f;
+
+        switch (phase)
+        {
+            case Phase.Waiting:
+                lead.SetInput(0f, 0f, 1f, false);
+                if (playerOnRoute && gap < StartGap)
+                {
+                    if (gap < 4f) { BecomeNormal(); break; }   // 玩家已經從旁邊超過去了
+                    phase = Phase.Leading;
+                    timer = 0f;
+                    leadDriver.enabled = true;
+                }
+                break;
+
+            case Phase.Leading:
+            {
+                if (gap < 0f) { BecomeNormal(); break; }       // 被玩家超車
+                // 玩家落後太多就放慢等，跟得上就照常開
+                float lim = CruiseKmh;
+                if (gap > BrakeGap) lim = Mathf.Lerp(CruiseKmh, 8f, Mathf.InverseLerp(BrakeGap, BrakeGap + 25f, gap));
+                leadDriver.externalLimitKmh = lim;
+                bool atPoint = sLead >= sBrake - 2f;
+                bool ready = gap <= BrakeGap && lead.CurrentSpeedKmh > 12f;
+                if ((atPoint && ready) || timer > GiveUpTime) StartBrake();
+                break;
+            }
+
+            case Phase.Braking:
+                lead.SetInput(0f, 0f, 1f, false);
+                if (timer > BrakeHold) BecomeNormal();
+                break;
+        }
+    }
+
+    void StartBrake()
+    {
+        phase = Phase.Braking;
         timer = 0f;
+        leadDriver.enabled = false;
+        lead.SetInput(0f, 0f, 1f, false);
+        if (level.Hud != null) level.Hud.Banner("前車急煞！", new Color(1f, 0.3f, 0.2f));
+    }
+
+    // 演完（或不用演了）就變成普通 NPC：照一般速限開，到路口隨機選路
+    void BecomeNormal()
+    {
+        phase = Phase.Normal;
+        timer = 0f;
+        if (leadDriver == null) return;
+        leadDriver.externalLimitKmh = 0f;
+        leadDriver.speedLimitKmh = 45f;
+        leadDriver.speedFactor = Random.Range(0.8f, 1f);
+        if (leadDriver.Route != null) leadDriver.Route.goalNode = -1;
+        leadDriver.enabled = true;
+    }
+
+    // 普通 NPC 的清除規則跟 CityTraffic 一樣：報廢太久、掉出地圖、卡太久、離玩家很遠又看不到
+    void CleanupWhenDone()
+    {
+        if (lead.Wrecked && RescueService.Active) { lead = null; return; }   // 報廢了：交給救護拖吊勤務
+        bool dead = lead.WreckAge > 10f || lead.transform.position.y < -30f
+                 || (leadDriver != null && leadDriver.StuckTime > 30f);
+        if (!dead)
+        {
+            Transform body = level.Car != null ? level.Car.VehicleTransform : null;
+            Vector3 focus = body != null ? body.position : (Camera.main != null ? Camera.main.transform.position : lead.transform.position);
+            Vector3 d = lead.transform.position - focus; d.y = 0f;
+            if (d.magnitude > RecycleDistance && !Visible()) dead = true;
+        }
+        if (dead) { Destroy(lead.gameObject); lead = null; }
+    }
+
+    bool Visible()
+    {
+        foreach (var r in lead.GetComponentsInChildren<Renderer>())
+            if (r.isVisible) return true;
+        return false;
+    }
+
+    // ───── 工具 ─────
+    // 把前車的路線往前展開一段（路線在這時就決定好了，之後開車用的是同一份），確認一路都貼著玩家的路線
+    bool FollowsPlan(RoadRoute route, int idx, float length)
+    {
+        var pl = level.planned;
+        float travelled = 0f;
+        Vector3 prev = route.Point(idx);
+        for (int j = idx; j < idx + 120 && travelled < length; j++)
+        {
+            Vector3 x = route.Point(j);
+            Vector3 dd = x - prev; dd.y = 0f;
+            travelled += dd.magnitude;
+            prev = x;
+            float best = float.MaxValue;
+            for (int i = 0; i < pl.Count - 1; i++)
+            {
+                Vector3 a = pl[i], b = pl[i + 1];
+                Vector3 ab = b - a; ab.y = 0f;
+                Vector3 ap = x - a; ap.y = 0f;
+                float t = ab.sqrMagnitude < 1e-6f ? 0f : Mathf.Clamp01(Vector3.Dot(ap, ab) / ab.sqrMagnitude);
+                best = Mathf.Min(best, (ap - ab * t).magnitude);
+            }
+            if (best > 2.5f) return false;
+        }
+        return true;
+    }
+
+    bool NearJunction(Vector3 p, float margin)
+    {
+        var net = level.net;
+        for (int n = 0; n < net.NodeCount; n++)
+        {
+            if (net.Degree(n) < 2) continue;
+            Vector3 d = net.Node(n).p - p; d.y = 0f;
+            if (d.magnitude < net.Node(n).r + margin) return true;
+        }
+        return false;
+    }
+
+    static readonly Collider[] probe = new Collider[16];
+    static bool HasBodyNear(Vector3 p, float r)
+    {
+        int n = Physics.OverlapSphereNonAlloc(p, r, probe, ~0, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < n; i++) if (probe[i].attachedRigidbody != null) return true;
+        return false;
+    }
+
+    int IndexAt(float s)
+    {
+        int lo = 0, hi = Mathf.Max(0, cum.Count - 2);
+        while (lo < hi)
+        {
+            int mid = (lo + hi + 1) / 2;
+            if (cum[mid] <= s) lo = mid; else hi = mid - 1;
+        }
+        return lo;
+    }
+
+    // 前車位置投影到關卡路線上的距離（只往附近找，跟 LevelRunner 算玩家進度的方法一樣）
+    float ProjectS(Vector3 p)
+    {
+        var pl = level.planned;
+        if (pl.Count < 2) return sLead;
+        float best = float.MaxValue, bs = sLead;
+        int bi = leadIdx;
+        int from = Mathf.Max(0, leadIdx - 5), to = Mathf.Min(pl.Count - 2, leadIdx + 40);
+        for (int i = from; i <= to; i++)
+        {
+            Vector3 a = pl[i], b = pl[i + 1];
+            Vector3 ab = b - a; ab.y = 0f;
+            Vector3 ap = p - a; ap.y = 0f;
+            float t = ab.sqrMagnitude < 1e-6f ? 0f : Mathf.Clamp01(Vector3.Dot(ap, ab) / ab.sqrMagnitude);
+            float d = (ap - ab * t).magnitude;
+            if (d < best) { best = d; bi = i; bs = Mathf.Lerp(cum[i], cum[i + 1], t); }
+        }
+        leadIdx = bi;
+        return bs;
     }
 }

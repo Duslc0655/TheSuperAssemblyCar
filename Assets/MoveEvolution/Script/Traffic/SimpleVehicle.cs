@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 /// <summary>
 /// NPC 用的輕量街機車輛：一個剛體 + 一個碰撞盒，實作 IVehicleController。
@@ -57,8 +57,11 @@ public class SimpleVehicle : MonoBehaviour, IVehicleController
         v.rb = rb;
         v.box = box;
         v.BuildVisual();
-        v.damage = go.AddComponent<NpcDamage>();
-        v.damage.Init(v);
+        if (kind != VehicleKind.TowAmbulance)   // 救護拖吊車撞不壞，不用損毀外觀
+        {
+            v.damage = go.AddComponent<NpcDamage>();
+            v.damage.Init(v);
+        }
         return v;
     }
 
@@ -200,11 +203,15 @@ public class SimpleVehicle : MonoBehaviour, IVehicleController
         var palette = spec.kind == VehicleKind.Truck ? TruckPaints
                     : spec.kind == VehicleKind.Bus ? BusPaints
                     : spec.kind == VehicleKind.Motorcycle ? MotoPaints
-                    : spec.kind == VehicleKind.Bicycle ? BikePaints : SedanPaints;
-        Color paint = palette[Random.Range(0, palette.Length)];
-        foreach (var r in m.GetComponentsInChildren<Renderer>())
-            foreach (var mat in r.materials)
-                if (mat.name.Contains("_Paint")) SetMatColor(mat, paint);
+                    : spec.kind == VehicleKind.Bicycle ? BikePaints
+                    : spec.kind == VehicleKind.TowAmbulance ? null : SedanPaints;   // 救護拖吊車照模型原本的配色
+        if (palette != null)
+        {
+            Color paint = palette[Random.Range(0, palette.Length)];
+            foreach (var r in m.GetComponentsInChildren<Renderer>())
+                foreach (var mat in r.materials)
+                    if (mat.name.Contains("_Paint")) SetMatColor(mat, paint);
+        }
 
         // 輪子：Steer（左右擺）→ Spin（滾動）→ 原本的輪子網格
         int n = wheels.Count;
@@ -298,6 +305,7 @@ public class SimpleVehicle : MonoBehaviour, IVehicleController
         // 轉向：速度越慢越轉不動，停住完全不轉
         float yaw = f / spec.wheelbase * Mathf.Tan(steer * spec.maxSteerDeg * Mathf.Deg2Rad);
         rb.angularVelocity = up * yaw + AlignToGround();
+        lastVel = rb.linearVelocity;
     }
 
     // ---- 貼地：四個輪子位置往下打射線，算出地面法線，讓車身慢慢對齊坡面 ----
@@ -356,9 +364,74 @@ public class SimpleVehicle : MonoBehaviour, IVehicleController
         return best < float.MaxValue;
     }
 
+    // ---- 兩輪車碰到靜態物（路面、路緣）：不高的檻直接騎上去，從檻上下來落地也不算撞 ----
+    // 被會動的東西（玩家車、別台 NPC、掉下來的東西）撞到、撞到牆或柱子這類高的東西，還是照原本的脆弱度。
+    const float MaxStepHeight = 0.32f;    // 騎得上去的檻最高多高（公尺）。城市的人行道路緣量起來約 0.26～0.27
+    const float LandingCrashDV = 5f;      // 落地時速度變化超過這個才算摔車（從很高的地方掉下來）
+    Vector3 lastVel;                      // 撞之前的速度（FixedUpdate 最後記下）
+    float climbUntil;
+
+    float BottomY() => transform.position.y - spec.size.y * 0.5f;
+
+    /// <summary>回傳 true 表示這次碰到的是地面或騎得上去的檻，不算撞擊。</summary>
+    bool HandleStatic(Collision c, float dv, bool enter)
+    {
+        float bottom = BottomY();
+        bool allGround = true, step = false;
+        float stepTop = 0f;
+        for (int i = 0; i < c.contactCount; i++)
+        {
+            var cp = c.GetContact(i);
+            if (cp.normal.y > 0.6f) continue;                       // 地面、坡道、路緣頂面
+            allGround = false;
+            if (cp.point.y - bottom > MaxStepHeight) return false;  // 碰到的地方太高：牆、柱子
+            Vector3 into = cp.point - transform.position; into.y = 0f;
+            if (into.sqrMagnitude < 1e-4f) return false;
+            into.Normalize();
+            // 往檻裡面一點點、從上往下打，量檻的頂面有多高
+            Vector3 from = cp.point + into * 0.12f;
+            from.y = bottom + MaxStepHeight + 0.3f;
+            RaycastHit hit;
+            if (!c.collider.Raycast(new Ray(from, Vector3.down), out hit, MaxStepHeight + 0.6f)) return false;
+            float top = hit.point.y - bottom;
+            if (top > MaxStepHeight) return false;
+            step = true;
+            stepTop = Mathf.Max(stepTop, top);
+        }
+        if (allGround) return !enter || dv < LandingCrashDV;
+        if (!step) return false;
+        if (stepTop > 0.003f) ClimbStep(stepTop);
+        return true;
+    }
+
+    // 往上抬剛好越過檻的高度，並把撞擊吃掉的水平速度還回去（輪子壓上去，不會整台停住）
+    void ClimbStep(float height)
+    {
+        if (Time.time < climbUntil) return;
+        climbUntil = Time.time + 0.25f;
+        float up = Mathf.Sqrt(2f * -Physics.gravity.y * (height + 0.04f));
+        Vector3 flat = lastVel; flat.y = 0f;
+        float curUp = rb.linearVelocity.y;
+        rb.linearVelocity = flat * 0.85f + Vector3.up * Mathf.Max(up, curUp);
+    }
+
+    void OnCollisionStay(Collision c)
+    {
+        if (!Wrecked && ClimbsSteps && c.rigidbody == null) HandleStatic(c, 0f, false);
+    }
+
     void OnCollisionEnter(Collision c)
     {
         float dv = c.impulse.magnitude / Mathf.Max(1f, rb.mass);
+        if (!Wrecked && ClimbsSteps && c.rigidbody == null && HandleStatic(c, dv, true)) return;   // 落地、騎上路緣：不凹不倒
+        // 只有玩家牽扯進來的撞擊才算車禍：玩家的車直接撞到、剛被玩家撞過（PlayerChainTime 內被推去撞別的東西）、
+        // 或被「剛被玩家撞到的車」撞到（連環車禍）。NPC 自己互撞、撞牆、撞路緣都不會報廢，也不會凹、不噴碎片。
+        bool direct = IsPlayerBody(c.rigidbody);
+        if (direct) LastPlayerHit = Time.time;
+        var other = c.rigidbody != null ? c.rigidbody.GetComponent<SimpleVehicle>() : null;
+        bool chain = other != null && Time.time - other.LastPlayerHit < PlayerChainTime;
+        if (chain) LastPlayerHit = Mathf.Max(LastPlayerHit, other.LastPlayerHit);
+        if (!direct && !chain && Time.time - LastPlayerHit >= PlayerChainTime) return;
         if (damage != null) damage.Hit(c, dv);   // 報廢後被撞也會繼續凹
         if (Wrecked) return;
         if (dv > spec.crashDeltaV) { Wreck(c); return; }
@@ -368,7 +441,18 @@ public class SimpleVehicle : MonoBehaviour, IVehicleController
     }
 
     const float TwoWheelCrashSpeed = 2.0f;   // m/s（約 7 km/h）
+    const float PlayerChainTime = 2f;        // 被玩家撞到後幾秒內，撞到別的東西也算（連環車禍）
+    /// <summary>上一次被玩家牽扯到的時間（直接撞到或連環撞到）。</summary>
+    public float LastPlayerHit { get; private set; } = -99f;
+    public void MarkPlayerHit() { LastPlayerHit = Time.time; }
+
+    static bool IsPlayerBody(Rigidbody r)
+    {
+        if (r == null) return false;
+        return r.GetComponent<VehicleChunk>() != null || r.GetComponent<BlockInfo>() != null || r.GetComponentInParent<VehicleDriver>() != null;
+    }
     public bool TwoWheel => spec.kind == VehicleKind.Motorcycle || spec.kind == VehicleKind.Bicycle;
+    bool ClimbsSteps => TwoWheel || spec.kind == VehicleKind.TowAmbulance;   // 救護拖吊車進出車庫斜坡、擦到路緣也開得上去
 
     static bool IsVehicle(Rigidbody r)
     {
@@ -411,5 +495,6 @@ public class SimpleVehicle : MonoBehaviour, IVehicleController
                 if (m.IsKeywordEnabled("_EMISSION")) m.SetColor("_EmissionColor", Color.black); // 燈熄掉
             }
         if (damage != null) damage.OnWreck();   // 玻璃碎、輪子飛出去、冒煙
+        RescueService.Report(this);              // 登記事故：等救護拖吊車來收，不會憑空消失
     }
 }

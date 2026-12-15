@@ -24,6 +24,13 @@ static class CityBootstrap
             drive = go.AddComponent<CityTestDrive>();
         }
 
+        if (Object.FindFirstObjectByType<RescueService>() == null && RoadNetwork.Instance != null)
+        {
+            var rs = new GameObject("RescueService");
+            SceneManager.MoveGameObjectToScene(rs, scene);
+            rs.AddComponent<RescueService>();
+        }
+
         if (Object.FindFirstObjectByType<CityTraffic>() == null && RoadNetwork.Instance != null)
         {
             var go = new GameObject("CityTraffic");

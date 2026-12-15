@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
@@ -69,7 +69,11 @@ public class GridBuilder : MonoBehaviour
     public VehicleProfile Profile => CurrentProfile();
     public int Count(PartType t) { return CountOf(t); }
     public void SetLook(int newPaint, int newSticker) { paint = newPaint; sticker = newSticker; RefreshDecor(); }
-    void RefreshDecor() { if (!testDriving) CarDecor.Apply(blocks, paint, sticker, cellSize, equip); }
+    /// <summary>車子有任何改動（放、拆、換外觀、換配備、清空）就 +1；AssemblyHud 的上一步／下一步用來偵測改動。</summary>
+    public int ChangeVersion { get; private set; }
+    /// <summary>ResetCar（接新委託）時 +1：上一步／下一步的紀錄要清掉。</summary>
+    public int ResetEpoch { get; private set; }
+    void RefreshDecor() { ChangeVersion++; if (!testDriving) CarDecor.Apply(blocks, paint, sticker, cellSize, equip); }
 
     void Awake()
     {
@@ -132,6 +136,19 @@ public class GridBuilder : MonoBehaviour
         if (lim > 0 && CountOf(PartType.Body) >= lim)
             return s + "（主體已到訂單上限 " + lim + " 格），請拿掉一些零件";
         return s + "，請加主體或拿掉零件";
+    }
+
+    /// <summary>目前格子上的車（不檢查能不能開）：上一步／下一步存狀態用。</summary>
+    public CarBlueprint Snapshot()
+    {
+        var bp = new CarBlueprint { name = "Undo", paint = paint, sticker = sticker, equip = equip.Clone() };
+        foreach (var kv in blocks)
+        {
+            var info = kv.Value != null ? kv.Value.GetComponent<BlockInfo>() : null;
+            if (info == null || info.def == null) continue;
+            bp.blocks.Add(BlueprintBlock.From(kv.Key, info.def, info.rot));
+        }
+        return bp;
     }
 
     public void LoadBlueprint(CarBlueprint bp)
@@ -619,6 +636,13 @@ public class GridBuilder : MonoBehaviour
     /// <summary>整台車清空（零件、車漆、貼紙、配備都回到預設），接新委託時用。</summary>
     public void ResetCar()
     {
+        ClearCar();
+        ResetEpoch++;
+    }
+
+    /// <summary>整台車清空，但不清上一步紀錄（玩家按 E 重置車庫用，可以 Ctrl+Z 還原）。</summary>
+    public void ClearCar()
+    {
         if (testDriving) ToggleTestDrive();
         ClearAll();
         paint = 0; sticker = 0;
@@ -629,6 +653,7 @@ public class GridBuilder : MonoBehaviour
 
     void ClearAll()
     {
+        ChangeVersion++;
         foreach (var b in new List<GameObject>(blocks.Values)) Destroy(b);
         blocks.Clear();
         cells.Clear();

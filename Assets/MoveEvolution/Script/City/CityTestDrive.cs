@@ -215,6 +215,9 @@ public class CityTestDrive : MonoBehaviour
         if (traffic != null) traffic.keepClearOf = CarTransform;
         if (orbit != null) orbit.followTarget = CarTransform;   // 方塊車撞斷時主車體會換
 
+        // 回車廠的確認框開著：其他按鍵先不理（返回鍵由確認框自己處理＝取消）
+        if (returnConfirm != null) return;
+
         // 鍵盤 N／R／Esc，手把 View／Y／Start
         {
             if (GameInput.ToggleDriverPressed) ToggleMode();
@@ -245,9 +248,31 @@ public class CityTestDrive : MonoBehaviour
         ApplyMode();
     }
 
+    GameObject returnConfirm;
+    float pausedScale = -1f;
+
+    /// <summary>
+    /// 回車廠。接委託時（還沒過關）要先確認：消耗 1 個齒輪，失敗過一次就是免費（0 個）。
+    /// 確認框開著時遊戲暫停。齒輪用完 → 這張委託從頭開始。
+    /// </summary>
     void Back()
     {
-        TestDriveSession.BackToFactory();
+        var c = TestDriveSession.CurrentCommission;
+        if (c == null || level == null || (level.Finished && level.Success)) { TestDriveSession.BackToFactory(); return; }
+        if (returnConfirm != null) return;
+        if (!level.Finished) { pausedScale = Time.timeScale; Time.timeScale = 0f; }
+        returnConfirm = GearUi.Confirm(canvas.transform, PlayerProgress.Gears(c.id), PlayerProgress.ReturnCost(c.id), () =>
+        {
+            Unpause();
+            int left = PlayerProgress.SpendReturn(c.id);
+            if (left <= 0) TestDriveSession.RestartCommission();
+            else TestDriveSession.BackToFactory();
+        }, () => { returnConfirm = null; Unpause(); });
+    }
+
+    void Unpause()
+    {
+        if (pausedScale >= 0f) { Time.timeScale = pausedScale; pausedScale = -1f; }
     }
 
     // ───────── 介面（精簡：駕駛模式＋一行按鍵提示＋回車廠） ─────────

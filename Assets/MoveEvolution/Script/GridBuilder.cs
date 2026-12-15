@@ -180,7 +180,7 @@ public class GridBuilder : MonoBehaviour
             return;
         }
 
-        if (!typing && GameInput.TestDrivePressed) ToggleTestDrive();   // T／手把 View
+        // T／手把 View 改成「基礎款」（AssemblyHud）；車廠內試駕拿掉了
         if (testDriving) { ghost.SetActive(false); HidePadCursor(); return; }
 
         // 轉向：Q／手把 Y，一個鍵輪流換：平放 → 前後立 → 左右立（只有車身零件：薄板）
@@ -195,6 +195,9 @@ public class GridBuilder : MonoBehaviour
         // 手把拼裝：3D 格子游標（滑鼠不動時）
         if (!typing && GamepadNav.CursorMode && GamepadNav.BuildMode) { PadBuild(); return; }   // 手把或鍵盤（WASD）
         HidePadCursor();
+        // 滑鼠模式：E 短按（放開時）拆滑鼠指著的那一塊（長按是全部拆除，AssemblyHud 判斷）
+        bool eRelease = padRemoveRequest;
+        padRemoveRequest = false;
 
         bool altHeld = kb != null && kb.leftAltKey.isPressed;
         if (overPanel || altHeld || typing) { ghost.SetActive(false); return; }
@@ -209,7 +212,7 @@ public class GridBuilder : MonoBehaviour
 
         // 右鍵（或 E）：拆除滑鼠指著的零件
         Vector3Int target;
-        if (!typing && (mouse.rightButton.wasPressedThisFrame || GameInput.PadRemovePressed) && cells.TryGetValue(hit.collider.gameObject, out target))
+        if (!typing && (mouse.rightButton.wasPressedThisFrame || (GameInput.PadRemovePressed && padCanRemove) || eRelease) && cells.TryGetValue(hit.collider.gameObject, out target))
         {
             RemoveBlock(target);
             return;
@@ -272,6 +275,116 @@ public class GridBuilder : MonoBehaviour
             PlaceBlock(anchor, def, CurrentRot());
             hint = "";
         }
+    }
+
+    // ───────────────────────── 基礎款（每張委託的提示車）─────────────────────────
+    // 只求剛好符合「必須」條件：預設底座＋汽油引擎＋每位乘客一張車用椅＋每件貨物一個木板籃，
+    // 不夠的地方才補（負荷不夠加主體、容納不夠加籃子、穩定不夠換賽道懸吊／大尾翼）。
+    // 零件照擺放規則自動找位置（要放在底座或主體上、紅框內、負荷夠）。
+
+    /// <summary>把這張委託的基礎款蓋到格子上（原本的車會清掉）。回傳說明（哪裡沒達成）。</summary>
+    public string BuildBasic(Commission c)
+    {
+        if (c == null) return "自由組裝沒有基礎款";
+        if (testDriving) ToggleTestDrive();
+        ResetCar();
+        bool bike = c.vehicleClass == VehicleClass.Motorcycle;
+        var ch = ChassisCatalog.Find(bike ? "Scooter" : "Sedan");
+        PlaceChassis(ch);
+
+        var engine = EngineCatalog.FindPart("Engine_Gasoline");
+        var seat = PartCatalog.Find(PartType.Interior);
+        var basket = PartCatalog.Find(PartType.CargoBox);
+        var body = PartCatalog.Find(PartType.Body);
+
+        if (CurrentProfile().engines == 0) PlaceAuto(engine, body, true);
+        for (int guard = 0; CurrentProfile().seats < c.passengers.Count && guard < 8; guard++) if (!PlaceAuto(seat, body, true)) break;
+        for (int guard = 0; CurrentProfile().cargoSlots < c.cargo.Count && guard < 8; guard++) if (!PlaceAuto(basket, body, false)) break;
+
+        // 必須條件：容納不夠加籃子，穩定不夠換懸吊、加尾翼
+        var o = c.Order;
+        for (int pass = 0; pass < 6; pass++)
+        {
+            var chk = OrderCheck.Evaluate(o, CurrentDefs());
+            if (chk.allMustOk) break;
+            bool changed = false;
+            for (int i = 0; i < o.musts.Length; i++)
+            {
+                if (chk.mustOk[i]) continue;
+                int st = o.musts[i].stat;
+                if (st == StatId.Capacity) changed |= PlaceAuto(basket, body, false);
+                else if (st == StatId.Stability)
+                {
+                    var e = equip.Clone(); e.Upgrade();
+                    if (e.suspType == 0) e.suspType = 1;          // 賽道懸吊 穩定 +2
+                    else if (e.wing == 0) e.wing = 2;             // 大尾翼 穩定 +1
+                    else continue;
+                    equip = e; changed = true;
+                }
+                else if (st == StatId.Comfort && equip.suspType == 0) { var e = equip.Clone(); e.Upgrade(); e.suspType = 2; equip = e; changed = true; }
+            }
+            if (!changed) break;
+        }
+        RefreshDecor();
+        var final = OrderCheck.Evaluate(o, CurrentDefs());
+        hint = final.allMustOk ? "已經換成「基礎款」：剛好符合必須條件，其他就靠你改裝了" : "基礎款蓋好了，但還有必須條件沒達到，自己補一下";
+        return hint;
+    }
+
+    List<PartDef> CurrentDefs()
+    {
+        var list = new List<PartDef>();
+        foreach (var b in blocks.Values) list.Add(b.GetComponent<BlockInfo>().def);
+        list.AddRange(EquipmentCatalog.Defs(equip));
+        return list;
+    }
+
+    /// <summary>自動找一個能放的位置（照擺放規則）。負荷不夠就先加一塊主體再試。</summary>
+    bool PlaceAuto(PartDef def, PartDef body, bool front)
+    {
+        if (def == null) return false;
+        if (TryAutoSpot(def, front)) return true;
+        // 放不下多半是負荷不夠：加主體（最多加到訂單上限）再試
+        for (int i = 0; i < 4 && !LoadFits(def.load - def.loadCapacity); i++)
+            if (body == null || !TryAutoSpot(body, !front)) break;
+        return TryAutoSpot(def, front);
+    }
+
+    bool TryAutoSpot(PartDef def, bool front)
+    {
+        var ch = CurrentChassis;
+        if (ch == null) return false;
+        Vector3Int a0 = ch.Anchor, fp = ch.Part.Footprint, size = def.FootprintFor(Quaternion.identity);
+        if (!LoadFits(def.load - def.loadCapacity)) return false;
+        if (def.maxPerCar > 0 && CountOf(def.type) >= def.maxPerCar) return false;
+        int x0 = a0.x - 3, x1 = a0.x + fp.x + 3, z0 = a0.z - 3, z1 = a0.z + fp.z + 3;
+        for (int y = a0.y; y <= a0.y + 6; y++)
+            for (int zi = 0; zi <= z1 - z0; zi++)
+            {
+                int z = front ? z1 - zi : z0 + zi;   // 引擎、座椅從前面排；籃子、主體從後面排
+                for (int xi = 0; xi <= x1 - x0; xi++)
+                {
+                    // 從中間往兩邊找（車子比較平衡）
+                    int half = (xi + 1) / 2;
+                    int x = (a0.x + fp.x / 2) + ((xi % 2 == 0) ? -half : half) - size.x / 2;
+                    if (x < x0 || x > x1) continue;
+                    var anchor = new Vector3Int(x, y, z);
+                    if (!SpotFree(anchor, size, def)) continue;
+                    PlaceBlock(anchor, def, Quaternion.identity);
+                    return true;
+                }
+            }
+        return false;
+    }
+
+    bool SpotFree(Vector3Int anchor, Vector3Int size, PartDef def)
+    {
+        foreach (var c in PartDef.Cells(anchor, size))
+        {
+            if (occ.ContainsKey(c)) return false;
+            if (placeCheck != null && placeCheck(c, def) != null) return false;
+        }
+        return JetRule(anchor, size, def) == null && SupportRule(anchor, size, def) == null && EngineKindRule(def) == null;
     }
 
     public const string NoBaseMessage = "還沒有底座：先在「車體 》基底」選一個底座，才能開始組裝";
@@ -377,11 +490,35 @@ public class GridBuilder : MonoBehaviour
     [System.NonSerialized] public bool padRemoveRequest;
 
     /// <summary>拆掉車上所有這一類的零件（長按拆除鍵）。回傳拆了幾個。</summary>
-    public int RemoveAllOfType(PartType t)
+    /// <summary>清空車輛：只留底盤（底座＋輪子），其他零件全部拆掉，配件、配備換回預設。車漆保留。</summary>
+    public int ClearToChassis()
     {
         if (testDriving) return 0;
         var list = new List<Vector3Int>();
-        foreach (var kv in blocks) if (kv.Value != null && kv.Value.GetComponent<BlockInfo>().def.type == t) list.Add(kv.Key);
+        foreach (var kv in blocks)
+        {
+            if (kv.Value == null) continue;
+            var d = kv.Value.GetComponent<BlockInfo>().def;
+            if (d.type != PartType.Chassis && !d.IsWheel) list.Add(kv.Key);
+        }
+        foreach (var a in list) RemoveBlock(a);
+        equip = new Equipment();
+        RefreshDecor();
+        hint = "車子清空了，只留底盤";
+        return list.Count;
+    }
+
+    public int RemoveAllOfType(PartType t)
+    {
+        if (testDriving) return 0;
+        bool body = t == PartType.Body;   // 主體：薄板、橫樑、小塊這些車身零件一起算
+        var list = new List<Vector3Int>();
+        foreach (var kv in blocks)
+        {
+            if (kv.Value == null) continue;
+            var d = kv.Value.GetComponent<BlockInfo>().def;
+            if (body ? d.IsBodyLike : d.type == t) list.Add(kv.Key);
+        }
         foreach (var a in list) RemoveBlock(a);
         return list.Count;
     }

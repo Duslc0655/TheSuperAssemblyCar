@@ -151,7 +151,7 @@ public static class PartCatalog
         new PartDef { type = PartType.Interior, variant = "Seat_Eject", displayName = "彈射椅", description = "任務失敗時把乘客彈射上天（1×2×1）；平常不會誤觸",
             color = new Color(0.25f, 0.27f, 0.30f), mass = 1.5f, strength = 50f, modelName = "SeatModels/Seat_Eject",
             shape = PrimitiveType.Cube, scale = new Vector3(0.9f, 0.6f, 0.9f), euler = Vector3.zero,
-            footprint = new Vector3Int(1, 2, 1), capacity = 1f, load = 1.5f, seats = 1, unlockCost = 25 },
+            footprint = new Vector3Int(1, 2, 1), capacity = 1f, load = 1.5f, seats = 1, unlockCost = 30 },
 
         // ── 載物欄（配備 》載物欄）：可以放很多個 ──
         new PartDef { type = PartType.CargoBox, displayName = "木板籃", description = "放一件貨物（1×1×1）。急煞時沒有「固定」配備，貨物會飛出去",
@@ -165,7 +165,7 @@ public static class PartCatalog
         new PartDef { type = PartType.CargoBox, variant = "Cargo_Dimension", displayName = "次元箱", description = "一個箱子裝得下全部貨物（1×1×1），但貨物會隨時間慢慢壞掉",
             color = new Color(0.45f, 0.25f, 0.70f), mass = 1.0f, strength = 60f, modelName = "CargoModels/Cargo_Dimension",
             shape = PrimitiveType.Cube, scale = Vector3.one * 0.9f, euler = Vector3.zero,
-            capacity = 3f, load = 2f, cargoSlots = 99, unlockCost = 40 },
+            capacity = 3f, load = 2f, cargoSlots = 99, unlockCost = 45 },
         new PartDef { type = PartType.CargoBox, variant = "Cargo_Piggy", displayName = "小豬撲滿", description = "放一件貨物（1×1×1）。平安送到多給點數；撞太大力會破掉",
             color = new Color(0.98f, 0.65f, 0.72f), mass = 0.5f, strength = 20f, modelName = "CargoModels/Cargo_Piggy",
             shape = PrimitiveType.Cube, scale = Vector3.one * 0.9f, euler = Vector3.zero,
@@ -174,7 +174,7 @@ public static class PartCatalog
         new PartDef { type = PartType.BigWheel, displayName = "越野大輪", description = "半徑 1.6 倍，跨得過台階和坑洞；但整台車被墊高，重心變高容易翻",
             color = new Color(0.20f, 0.17f, 0.12f), mass = 2.5f, strength = 60f,
             shape = PrimitiveType.Cylinder, scale = new Vector3(1f, 0.35f, 1f), euler = new Vector3(0, 0, 90),
-            footprint = new Vector3Int(2, 2, 2), agility = 0.3f, speed = 0.6f, comfort = 0.3f, load = 1.5f, wheelRadius = 1.6f, unlockCost = 35 },
+            footprint = new Vector3Int(2, 2, 2), agility = 0.3f, speed = 0.6f, comfort = 0.3f, load = 1.5f, wheelRadius = 1.6f, unlockCost = 30 },
     };
 
     /// <summary>照存檔名找（Seat_Sofa、Engine_Jet……）。</summary>

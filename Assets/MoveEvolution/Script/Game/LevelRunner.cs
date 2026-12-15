@@ -39,6 +39,7 @@ public class LevelRunner : MonoBehaviour
     public int Stars { get; private set; }
     public int PointsGained { get; private set; }
     public int Bonus { get; private set; }
+    public int GearsLeft { get; private set; } = PlayerProgress.MaxGears;   // 失敗後剩幾個齒輪
     public List<string> Report { get; private set; }
 
     public VehicleDriver Car => drive != null ? drive.Car : null;
@@ -425,6 +426,12 @@ public class LevelRunner : MonoBehaviour
             Bonus += Monitor.PiggyBonus;   // 小豬撲滿平安送到
         }
         PointsGained = PlayerProgress.Record(commission, success, Stars, progress, Bonus);
+        // 齒輪：失敗 −1（送一次免費回車廠）；過關補滿
+        if (commission != null)
+        {
+            if (success) PlayerProgress.RefillGears(commission.id);
+            else GearsLeft = PlayerProgress.LoseGear(commission.id);
+        }
         Report = Diagnosis.Build(this);
         Hud.ShowResult();
     }

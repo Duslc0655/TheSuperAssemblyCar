@@ -245,22 +245,23 @@ public class AssemblyHud : MonoBehaviour
             menu.BackFromAssembly();                          // 再回到原本的按鈕：顧客訂單／自由組裝
         });
         PadGlyph.Badges(orders, PadBtn.B, "Esc", 34f);
-        var drive = UiKit.Button(parent, "Try", "試駕", 24, new Color(0.25f, 0.25f, 0.28f, 0.95f));
-        UiKit.Anchor((RectTransform)drive.transform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(184f, -22f), new Vector2(150f, 58f));
-        drive.onClick.AddListener(() => { if (builder != null) builder.ToggleTestDriveFromUI(); });
-        PadGlyph.Badges(drive, PadBtn.View, "T", 34f);
+        // 基礎款（取代車廠內試駕）：每張委託一台「剛好符合必須條件」的提示車，自由組裝沒有
+        basicBtn = UiKit.Button(parent, "Basic", "基礎款", 24, new Color(0.25f, 0.25f, 0.28f, 0.95f));
+        UiKit.Anchor((RectTransform)basicBtn.transform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(184f, -22f), new Vector2(150f, 58f));
+        basicBtn.onClick.AddListener(OpenBasicConfirm);
+        PadGlyph.Badges(basicBtn, PadBtn.View, "T", 34f);
+        Hover(basicBtn.gameObject, "基礎款：換成這張委託最基本的車（剛好符合必須條件）。目前的車會被蓋掉。");
         pointsText = UiKit.Label(parent, "Points", "", 24, FontStyle.Bold, new Color(1f, 0.85f, 0.45f), TextAnchor.MiddleLeft);
         UiKit.Anchor(pointsText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(28f, -86f), new Vector2(320f, 36f));
         pointsText.gameObject.AddComponent<Shadow>().effectColor = new Color(0, 0, 0, 0.8f);
 
-        if (ShowTestSave) BuildTestSave(parent);
     }
 
     // ───────── 測試用：存檔／讀檔（正式版把 ShowTestSave 改成 false 就會消失） ─────────
     // 存在電腦的使用者資料夾（CarLibrary，不會進 Git），有 3 格。F5 存到第 1 格、F9 讀第 1 格。
     // 不檢查能不能開，組到一半也能存；車漆、貼紙也會一起存。
 
-    public static bool ShowTestSave = true;
+    public static bool ShowTestSave = false;   // 左邊的測試存檔／讀檔拿掉了
     const int TestSlots = 3;
     Text[] slotText;
 
@@ -1473,8 +1474,9 @@ public class AssemblyHud : MonoBehaviour
             if (kind != null) OpenKind(null);
             else { menu.BackFromAssembly(); return true; }
         }
-        // Start（G）出發、R3（R）換駕駛；View（T）試駕在 GridBuilder
+        // Start（G）出發、R3（R）換駕駛、View（T）基礎款
         if (GameInput.PadStartPressed) { menu.DepartFromUI(); return true; }
+        if (GameInput.TestDrivePressed) { OpenBasicConfirm(); return true; }
         if (GameInput.PadDriverTogglePressed) menu.ToggleDriveFromUI();
         return false;
     }
@@ -1523,16 +1525,15 @@ public class AssemblyHud : MonoBehaviour
     Button confirmOk, confirmCancel;
     Kind confirmKind;
 
-    static bool CanRemoveAll(Kind k) { return k == Kind.Engine || k == Kind.Seat || k == Kind.Cargo || k == Kind.Wing || k == Kind.Guard; }
+    // 可以裝很多個的零件：主體、引擎、座椅、載物籃
+    static bool CanRemoveAll(Kind k) { return k == Kind.BodyBlocks || k == Kind.Engine || k == Kind.Seat || k == Kind.Cargo; }
 
     void RemoveAllInput()
     {
         if (kind == null || !CanRemoveAll(kind.Value)) { removeDownAt = -1f; return; }
-        bool cursor = GamepadNav.CursorMode;
-        // 滑鼠模式：只有滑鼠指在面板上時才算（指在車上按 E 是拆那一塊）
-        bool overUi = UnityEngine.EventSystems.EventSystem.current != null && UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject();
-        if (!cursor && !overUi) { removeDownAt = -1f; return; }
-        if (cursor) builder.padCanRemove = false;   // 短按改成放開時才拆（長按就不會先拆掉游標那一格）
+        // 空按就算：不用對準任何東西（游標、滑鼠指哪裡都一樣）
+        // 拆除鍵短按改成「放開時」才拆游標／滑鼠指著的那一塊，長按就不會先拆掉一塊
+        builder.padCanRemove = false;
 
         bool held = GameInput.PadRemoveHeld;
         if (held)
@@ -1542,16 +1543,39 @@ public class AssemblyHud : MonoBehaviour
         }
         else if (removeDownAt >= 0f)
         {
-            if (!removeLongDone && cursor) builder.padRemoveRequest = true;   // 短按：拆游標那一格
+            if (!removeLongDone) builder.padRemoveRequest = true;   // 短按：拆游標（滑鼠）指著的那一塊
             removeDownAt = -1f;
         }
+    }
+
+    Button basicBtn;
+    System.Action confirmAction;   // 不是 null：確認框是別的用途（基礎款），按確定就跑這個
+
+    void OpenBasicConfirm()
+    {
+        var c = TestDriveSession.CurrentCommission;
+        if (OrderBook.Free || c == null) { Flash("自由組裝沒有基礎款"); return; }
+        if (confirmRoot == null) BuildConfirm();
+        confirmAction = () =>
+        {
+            Flash(builder.BuildBasic(c));
+            RefreshTiles();
+            RefreshLoad();
+        };
+        confirmText.text = "換成「" + c.client + "」的基礎款？\n目前的車會被蓋掉";
+        confirmRoot.SetActive(true);
+        confirmRoot.transform.SetAsLastSibling();
+        builder.enabled = false;
+        GamepadNav.Focus(confirmCancel.gameObject);
     }
 
     void OpenConfirm(Kind k)
     {
         if (confirmRoot == null) BuildConfirm();
+        confirmAction = null;
         confirmKind = k;
-        confirmText.text = "要拆掉車上全部的「" + KindNames[(int)k] + "」嗎？";
+        confirmText.text = k == Kind.BodyBlocks ? "是否清空車輛"
+                                                : "要拆掉車上全部的「" + KindNames[(int)k] + "」嗎？";
         confirmRoot.SetActive(true);
         confirmRoot.transform.SetAsLastSibling();
         builder.enabled = false;   // 確認框開著：不能拼裝
@@ -1567,9 +1591,16 @@ public class AssemblyHud : MonoBehaviour
         var es = UnityEngine.EventSystems.EventSystem.current;
         if (es != null) es.SetSelectedGameObject(null);
         if (!ok) return;
+        if (confirmAction != null) { var a = confirmAction; confirmAction = null; a(); return; }
         int n = 0;
         switch (confirmKind)
         {
+            case Kind.BodyBlocks:   // 主體長按：清空車輛，只留底盤
+                n = builder.ClearToChassis();
+                Flash(n > 0 ? "車子清空了，只留底盤" : "車上只有底盤了");
+                RefreshTiles();
+                RefreshLoad();
+                return;
             case Kind.Engine: n = builder.RemoveAllOfType(PartType.Engine); break;
             case Kind.Seat: n = builder.RemoveAllOfType(PartType.Interior); break;
             case Kind.Cargo: n = builder.RemoveAllOfType(PartType.CargoBox); break;
@@ -1825,6 +1856,7 @@ public class AssemblyHud : MonoBehaviour
     void RefreshCard()
     {
         var c = TestDriveSession.CurrentCommission;
+        if (basicBtn != null && basicBtn.gameObject.activeSelf != (c != null && !OrderBook.Free)) basicBtn.gameObject.SetActive(c != null && !OrderBook.Free);   // 自由組裝沒有基礎款
         int id = c != null ? c.id : 0;
         if (id != cardFor) BuildCardStatic(c);
         cardFor = id;

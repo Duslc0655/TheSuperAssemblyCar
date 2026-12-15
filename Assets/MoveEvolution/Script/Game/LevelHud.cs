@@ -321,8 +321,21 @@ public class LevelHud : MonoBehaviour
         if (diagGroup != null) diagGroup.alpha = diagAlpha;
     }
 
+    bool gearPageShown;
+
     void ToggleResult()
     {
+        // 委託失敗：診斷表單前面先跳一頁「齒輪 −1」
+        if (!level.Success && level.commission != null && !gearPageShown)
+        {
+            gearPageShown = true;
+            if (diagBtn != null) diagBtn.gameObject.SetActive(false);
+            if (funny != null) funny.SetVisible(false);
+            GearUi.FailPage(canvas.transform, level.GearsLeft,
+                () => { if (diagBtn != null) diagBtn.gameObject.SetActive(true); ToggleResult(); },
+                TestDriveSession.RestartCommission);
+            return;
+        }
         if (resultPanel == null) BuildResult();
         else resultPanel.SetActive(!resultPanel.activeSelf);
         if (diagLabel != null) diagLabel.text = resultPanel.activeSelf ? "收起診斷" : "查看診斷";
@@ -394,15 +407,31 @@ public class LevelHud : MonoBehaviour
         var afford = new List<string>();
         foreach (var d in PartCatalog.All)
             if (!PlayerProgress.IsUnlocked(d) && d.unlockCost <= PlayerProgress.Points) afford.Add(d.displayName);
-        if (afford.Count > 0)
+        if (afford.Count > 0 && level.Success)   // 失敗頁不顯示「可以解鎖」
         {
             var u = UiKit.Label(pr, "Unlock", "可以解鎖：" + string.Join("、", afford), 21, FontStyle.Bold, new Color(0.1f, 0.45f, 0.7f));
             UiKit.Anchor(u.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 170f), new Vector2(1000f, 30f));
         }
 
-        AddButton(pr, "回車庫調整", new Vector2(-350f, 36f), new Color(0.2f, 0.35f, 0.6f), () => TestDriveSession.BackToFactory(false));
-        AddButton(pr, "再跑一次", new Vector2(0f, 36f), new Color(0.35f, 0.35f, 0.38f), () => TestDriveSession.GoToCity(TestDriveSession.Blueprint, TestDriveSession.NpcDrive));
-        AddButton(pr, "下一位委託人", new Vector2(350f, 36f), new Color(0.13f, 0.45f, 0.26f), () => TestDriveSession.BackToFactory(true));
+        // 失敗：只有「回車庫調整」「再跑一次」（不能直接跳下一位委託人）
+        bool fail = !level.Success && level.commission != null;
+        AddButton(pr, "回車庫調整", new Vector2(fail ? -175f : -350f, 36f), new Color(0.2f, 0.35f, 0.6f), ReturnToFactory);
+        AddButton(pr, "再跑一次", new Vector2(fail ? 175f : 0f, 36f), new Color(0.35f, 0.35f, 0.38f), () => TestDriveSession.GoToCity(TestDriveSession.Blueprint, TestDriveSession.NpcDrive));
+        if (!fail)
+            AddButton(pr, "下一位委託人", new Vector2(350f, 36f), new Color(0.13f, 0.45f, 0.26f), () => TestDriveSession.BackToFactory(true));
+    }
+
+    /// <summary>回車廠：委託失敗後要先確認（消耗 1 或 0 個齒輪）；過關、自由試駕直接回去。</summary>
+    void ReturnToFactory()
+    {
+        var c = level.commission;
+        if (level.Success || c == null) { TestDriveSession.BackToFactory(false); return; }
+        GearUi.Confirm(canvas.transform, PlayerProgress.Gears(c.id), PlayerProgress.ReturnCost(c.id), () =>
+        {
+            int left = PlayerProgress.SpendReturn(c.id);
+            if (left <= 0) TestDriveSession.RestartCommission();
+            else TestDriveSession.BackToFactory(false);
+        }, null);
     }
 
     void BuildCard(RectTransform parent, Diagnosis.Card c, float x, float w)

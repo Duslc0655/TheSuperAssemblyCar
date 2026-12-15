@@ -58,11 +58,11 @@ public static class EngineCatalog
         new EngineDef { id = "Diesel", name = "柴油引擎", size = new Vector3Int(2, 2, 2),
             intro = "又大又重的柴油引擎，一直冒黑煙。",
             use = "扭力超大，載重、爬坡最強；但極速比較低、比較吵。",
-            mass = 4.5f, strength = 90f, load = 3.5f, speed = 1.5f, comfort = -1f, speedMul = 0.85f, torqueMul = 1.6f, unlockCost = 20 },
+            mass = 4.5f, strength = 90f, load = 3.5f, speed = 1.5f, comfort = -1f, speedMul = 0.85f, torqueMul = 1.6f, unlockCost = 25 },
         new EngineDef { id = "Turbo", name = "渦輪引擎", size = new Vector3Int(2, 1, 3),
             intro = "後面多掛一顆渦輪增壓器，會「咻——」。",
             use = "起步慢，油門踩越久越有力，後段爆發；極速最高之一。",
-            mass = 3.5f, load = 3.5f, speed = 3f, comfort = -1f, speedMul = 1.25f, torqueMul = 1f, kind = EngineKind.Turbo, unlockCost = 30 },
+            mass = 3.5f, load = 3.5f, speed = 3f, comfort = -1f, speedMul = 1.25f, torqueMul = 1f, kind = EngineKind.Turbo, unlockCost = 35 },
         new EngineDef { id = "Electric", name = "電動引擎", size = new Vector3Int(1, 1, 2),
             intro = "一顆大電池加馬達，安靜到乘客會睡著。",
             use = "起步最快、很輕、不扣舒適；極速普通。",
@@ -70,7 +70,7 @@ public static class EngineCatalog
         new EngineDef { id = "AntiGravity", name = "反重力引擎",
             intro = "外星科技的圓盤，整台車會飄在空中。",
             use = "不靠輪子：坑洞、淹水都不怕，舒適 +1；但轉彎會一直滑。",
-            mass = 1.5f, load = 4f, speed = 2f, comfort = 1f, kind = EngineKind.Hover, unlockCost = 60 },
+            mass = 1.5f, load = 4f, speed = 2f, comfort = 1f, kind = EngineKind.Hover, unlockCost = 70 },
         new EngineDef { id = "WindUp", name = "發條引擎", size = new Vector3Int(1, 1, 1),
             intro = "玩具車用的發條，旁邊有一支大鑰匙。",
             use = "超輕、起步爆衝，但越跑越沒力；停下來會自己重新上緊。",
@@ -78,7 +78,7 @@ public static class EngineCatalog
         new EngineDef { id = "Jet", name = "噴射引擎", size = new Vector3Int(2, 2, 3),
             intro = "飛機拆下來的噴射引擎，正後方一定要留空。",
             use = "一催油門就往前飛，最快！但很難控制、容易翻車，乘客很容易受傷。",
-            mass = 4f, strength = 80f, load = 5f, speed = 5f, comfort = -3f, stability = -1f, speedMul = 1.6f, kind = EngineKind.Jet, unlockCost = 60 },
+            mass = 4f, strength = 80f, load = 5f, speed = 5f, comfort = -3f, stability = -1f, speedMul = 1.6f, kind = EngineKind.Jet, unlockCost = 70 },
     };
 
     public static EngineDef Find(string id)

@@ -275,9 +275,15 @@ public class FactoryExitCutscene : MonoBehaviour
         var t = UiKit.Label(barBottom, "Title", title, 34, FontStyle.Bold, Color.white, TextAnchor.MiddleLeft);
         t.rectTransform.anchorMin = Vector2.zero; t.rectTransform.anchorMax = Vector2.one;
         t.rectTransform.offsetMin = new Vector2(60f, 0f); t.rectTransform.offsetMax = new Vector2(-60f, 0f);
-        var skip = UiKit.Label(barBottom, "Skip", "Esc 跳過", 26, FontStyle.Normal, new Color(1f, 1f, 1f, 0.7f), TextAnchor.MiddleRight);
-        skip.rectTransform.anchorMin = Vector2.zero; skip.rectTransform.anchorMax = Vector2.one;
-        skip.rectTransform.offsetMin = new Vector2(60f, 0f); skip.rectTransform.offsetMax = new Vector2(-60f, 0f);
+        // 跳過：手把顯示 Options、鍵盤顯示 Esc（跟著現在用哪一種切換）
+        foreach (bool pad in new[] { true, false })
+        {
+            var sp = new PadPrompts(barBottom, pad ? "SkipPad" : "SkipKey", 34f, 1f, pad);
+            sp.root.anchorMin = sp.root.anchorMax = new Vector2(1f, 0.5f);
+            sp.root.sizeDelta = new Vector2(0f, 38f);
+            sp.root.anchoredPosition = new Vector2(-60f, 0f);
+            sp.Set(new List<PadPrompts.Item> { pad ? new PadPrompts.Item("跳過", PadBtn.Start) : new PadPrompts.Item("跳過", new[] { "Esc" }) });
+        }
 
         fade = UiKit.Panel(canvas.transform, "Fade", Color.black);
         UiKit.Stretch(fade.rectTransform);

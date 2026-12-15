@@ -522,7 +522,7 @@ public class AssemblyHud : MonoBehaviour
         // 直排，第一項在最下面：確定、返回 固定在最下面兩個；上下層在最上面，下面接選擇
         kp.Set(new List<PadPrompts.Item>
         {
-            new PadPrompts.Item("確定", new[] { "空白鍵" }),   // 左鍵、Enter 也能確定，但不寫出來
+            new PadPrompts.Item("確定", new[] { "Space" }),   // 左鍵、Enter 也能確定，但不寫出來
             new PadPrompts.Item("返回", new[] { "Esc" }),
             new PadPrompts.Item("刪除", PadBtn.MouseRDel),                // 滑鼠右鍵：拆掉指著的零件
             new PadPrompts.Item("全部拆除", new[] { "E" }),              // E：重置車庫（先跳確認框）

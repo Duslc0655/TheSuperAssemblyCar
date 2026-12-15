@@ -85,7 +85,7 @@ public class GamepadNav : MonoBehaviour
         mousePrompts.root.sizeDelta = Vector2.zero;
         mousePrompts.root.anchoredPosition = new Vector2(-40f, 40f);
         mousePrompts.Set(new List<PadPrompts.Item> {
-            new PadPrompts.Item("確定", new[] { "空白鍵" }), new PadPrompts.Item("返回", new[] { "Esc" }), new PadPrompts.Item("選擇", PadBtn.Arrows) });
+            new PadPrompts.Item("確定", new[] { "Space" }), new PadPrompts.Item("返回", new[] { "Esc" }), new PadPrompts.Item("選擇", PadBtn.Arrows) });
     }
 
     void OnDestroy() { if (Instance == this) Instance = null; }

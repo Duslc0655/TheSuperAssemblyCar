@@ -160,7 +160,8 @@ public class FailCinematic : MonoBehaviour
 
         // 盯著主車體（方塊撞斷時主車體會換，所以每格重抓；車子不見了就看最後的位置）
         Transform body = level.Car != null ? level.Car.VehicleTransform : null;
-        if (body != null) lastBody = body.position;
+        // 車子被救護拖吊車載走以後，鏡頭留在原地繼續繞
+        if (body != null && !TowCargo.Is(body) && body.gameObject.activeInHierarchy) lastBody = body.position;
         focus.position = Vector3.Lerp(focus.position, lastBody + Vector3.up * 0.3f, 1f - Mathf.Exp(-6f * dt));
 
         PlaceShot(dt);

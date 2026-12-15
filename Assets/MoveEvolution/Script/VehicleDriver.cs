@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 
 public class VehicleDriver : MonoBehaviour, IVehicleController
@@ -368,7 +368,7 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
             {
                 if (npc != null)
                 {
-                    if (npc.TwoWheel) npc.Wreck();   // 機車有騎士：只撞倒，不切
+                    if (npc.TwoWheel) { npc.MarkPlayerHit(); npc.Wreck(); }   // 機車有騎士：只撞倒，不切
                     else LaserCut.Cut(npc.gameObject, Vector3.up, rb.linearVelocity);
                     return true;
                 }

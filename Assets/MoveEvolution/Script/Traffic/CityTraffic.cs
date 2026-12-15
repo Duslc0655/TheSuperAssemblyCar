@@ -84,6 +84,14 @@ public class CityTraffic : MonoBehaviour
 
         foreach (var s in slots)
         {
+            // 報廢的車交給救護拖吊勤務（等車來收，不會憑空消失），這個名額馬上補一台新車
+            if (s.car != null && s.car.Wrecked && RescueService.Active)
+            {
+                s.car.transform.SetParent(RescueService.Instance.transform, true);
+                s.car = null; s.driver = null;
+                TrySpawn(s);
+                continue;
+            }
             bool dead = s.car == null
                      || s.car.WreckAge > wreckLifetime
                      || s.car.transform.position.y < -30f;

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -116,6 +116,8 @@ public class AssemblyHud : MonoBehaviour
     Vector2 dpadHome;
     Image tipBg;                    // 說明的底色框
     PadPrompts prompts;             // 右下的按鍵提示
+    Button undoBtn, redoBtn;        // 左下：上一步／下一步
+    readonly BuildHistory history = new BuildHistory();
 
     float nextRefresh;
 
@@ -468,6 +470,11 @@ public class AssemblyHud : MonoBehaviour
         sizeText = sizeBtn.GetComponentInChildren<Text>();
         sizeBtn.onClick.AddListener(CyclePanelSize);
         PadGlyph.Badges(sizeBtn, PadBtn.L3, "Tab", 30f, new Vector2(1f, 1f));
+        if (panelSize == PanelSize.Expanded) panelSize = PanelSize.Normal;
+
+        // 上一步／下一步（Ctrl+Z／Ctrl+Y）
+        undoBtn = HistoryBtn(parent, false);
+        redoBtn = HistoryBtn(parent, true);
 
         // 零件格子面板：左邊小分類欄（車體分頁才有）＋可捲動的格子區（滾輪捲動）
         var p = UiKit.Panel(parent, "Tiles", Panel);
@@ -538,13 +545,68 @@ public class AssemblyHud : MonoBehaviour
         ApplyPanelLayout(false);
     }
 
+    // ───────── 上一步／下一步 ─────────
+
+    /// <summary>米黃方塊＋黑色彎箭頭，上面寫「上一步／下一步」。</summary>
+    Button HistoryBtn(Transform parent, bool redo)
+    {
+        var b = UiKit.Button(parent, redo ? "Redo" : "Undo", "", 18, new Color(1f, 0.91f, 0.70f, 1f));
+        var r = (RectTransform)b.transform;
+        UiKit.Anchor(r, Vector2.zero, Vector2.zero, Vector2.zero, new Vector2(60f, 60f));
+        var ic = UiKit.NewUI("Arrow", r).gameObject.AddComponent<Image>();
+        ic.sprite = PadGlyph.UndoArrow(redo);
+        ic.preserveAspect = true;
+        ic.raycastTarget = false;
+        UiKit.Stretch(ic.rectTransform);
+        ic.rectTransform.offsetMin = new Vector2(8f, 8f); ic.rectTransform.offsetMax = new Vector2(-8f, -8f);
+        var lb = UiKit.Label(r, "Label", redo ? "下一步" : "上一步", 18, FontStyle.Bold, Color.white);
+        UiKit.Anchor(lb.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, 28f), new Vector2(90f, 26f));
+        lb.raycastTarget = false;
+        var ol = lb.gameObject.AddComponent<Outline>(); ol.effectColor = new Color(0f, 0f, 0f, 0.85f); ol.effectDistance = new Vector2(1.5f, -1.5f);
+        b.gameObject.AddComponent<CanvasGroup>();
+        b.onClick.AddListener(redo ? (UnityEngine.Events.UnityAction)DoRedo : DoUndo);
+        Hover(b.gameObject, Tip(redo ? "下一步" : "上一步", redo ? "把剛剛取消的改動做回來。" : "取消剛剛的改動。", "鍵盤 " + (redo ? "Ctrl+Y" : "Ctrl+Z")));
+        return b;
+    }
+
+    void DoUndo()
+    {
+        if (builder == null || builder.IsTestDriving) return;
+        if (history.Undo(builder)) { RefreshTiles(); RefreshLoad(); }
+        else Flash("沒有上一步了");
+        RefreshHistoryBtns();
+    }
+
+    void DoRedo()
+    {
+        if (builder == null || builder.IsTestDriving) return;
+        if (history.Redo(builder)) { RefreshTiles(); RefreshLoad(); }
+        else Flash("沒有下一步了");
+        RefreshHistoryBtns();
+    }
+
+    void RefreshHistoryBtns()
+    {
+        SetHistoryBtn(undoBtn, history.CanUndo);
+        SetHistoryBtn(redoBtn, history.CanRedo);
+    }
+
+    static void SetHistoryBtn(Button b, bool on)
+    {
+        if (b == null) return;
+        var cg = b.GetComponent<CanvasGroup>();
+        float a = on ? 1f : 0.45f;
+        if (cg != null && Mathf.Abs(cg.alpha - a) > 0.01f) cg.alpha = a;
+    }
+
     // ───────── 面板大小 ─────────
 
-    float PanelHeight => panelSize == PanelSize.Collapsed ? 0f : panelSize == PanelSize.Normal ? 202f : 520f;
+    float PanelHeight => panelSize == PanelSize.Collapsed ? 0f : 202f;   // 展開（好幾排）已經拿掉，當成一排
 
     void CyclePanelSize()
     {
-        panelSize = (PanelSize)(((int)panelSize + 1) % 3);
+        // 只有兩種：收起（只剩分頁）↔ 一排（左右捲）。不再有整個大打開的展開頁
+        panelSize = panelSize == PanelSize.Collapsed ? PanelSize.Normal : PanelSize.Collapsed;
         ApplyPanelLayout(true);
     }
 
@@ -559,8 +621,12 @@ public class AssemblyHud : MonoBehaviour
             ((RectTransform)tabBtns[i].transform).anchoredPosition = new Vector2(24f + i * 186f, tabsY);
         ((RectTransform)sizeBtn.transform).anchoredPosition = new Vector2(24f + TabNames.Length * 186f + 10f, tabsY);
         // 按鈕上寫「按了會變成什麼」
-        sizeText.text = panelSize == PanelSize.Collapsed ? "預設 ▲" : panelSize == PanelSize.Normal ? "展開 ▲" : "收起 ▼";
-        tipBg.rectTransform.anchoredPosition = new Vector2(24f, tabsY + 70f);
+        sizeText.text = panelSize == PanelSize.Collapsed ? "展開 ▲" : "收起 ▼";
+        // 上一步／下一步：分頁列右邊
+        float hx = 24f + TabNames.Length * 186f + 10f + 130f + 18f;
+        if (undoBtn != null) ((RectTransform)undoBtn.transform).anchoredPosition = new Vector2(hx, tabsY);
+        if (redoBtn != null) ((RectTransform)redoBtn.transform).anchoredPosition = new Vector2(hx + 74f, tabsY);
+        tipBg.rectTransform.anchoredPosition = new Vector2(24f, tabsY + 98f);   // 讓出上一步／下一步的字
         dpadHome = new Vector2(-326f, tabsY);
         if (rebuild) BuildTiles();
     }
@@ -1393,6 +1459,13 @@ public class AssemblyHud : MonoBehaviour
             return;
         }
 
+        // ── 上一步／下一步（Ctrl+Z／Ctrl+Y）、E 重置車庫 ──
+        history.Track(builder);
+        if (GameInput.UndoPressed) DoUndo();
+        else if (GameInput.RedoPressed) DoRedo();
+        RefreshHistoryBtns();
+        if (GameInput.ResetGaragePressed) { OpenResetConfirm(); return; }
+
         // ── 手把：LB／RB 換分頁、十字鍵選格子、右手按鍵做事 ──
         GamepadNav.MarkBuildMode();
         if (Shortcuts()) return;
@@ -1548,6 +1621,20 @@ public class AssemblyHud : MonoBehaviour
         }
     }
 
+    bool confirmReset;   // 確認框是「重置車庫」（E），不是手把長按的全拆某一類
+
+    void OpenResetConfirm()
+    {
+        if (confirmRoot == null) BuildConfirm();
+        confirmReset = true;
+        confirmAction = null;
+        confirmText.text = "是否確定重置車庫？";
+        confirmRoot.SetActive(true);
+        confirmRoot.transform.SetAsLastSibling();
+        builder.enabled = false;
+        GamepadNav.Focus(confirmCancel.gameObject);   // 預設選「取消」
+    }
+
     Button basicBtn;
     System.Action confirmAction;   // 不是 null：確認框是別的用途（基礎款），按確定就跑這個
 
@@ -1556,6 +1643,7 @@ public class AssemblyHud : MonoBehaviour
         var c = TestDriveSession.CurrentCommission;
         if (OrderBook.Free || c == null) { Flash("自由組裝沒有基礎款"); return; }
         if (confirmRoot == null) BuildConfirm();
+        confirmReset = false;
         confirmAction = () =>
         {
             Flash(builder.BuildBasic(c));
@@ -1573,6 +1661,7 @@ public class AssemblyHud : MonoBehaviour
     {
         if (confirmRoot == null) BuildConfirm();
         confirmAction = null;
+        confirmReset = false;
         confirmKind = k;
         confirmText.text = k == Kind.BodyBlocks ? "是否清空車輛"
                                                 : "要拆掉車上全部的「" + KindNames[(int)k] + "」嗎？";
@@ -1590,6 +1679,16 @@ public class AssemblyHud : MonoBehaviour
         removeDownAt = -1f;
         var es = UnityEngine.EventSystems.EventSystem.current;
         if (es != null) es.SetSelectedGameObject(null);
+        if (confirmReset)
+        {
+            confirmReset = false;
+            if (!ok) return;
+            builder.ClearCar();
+            Flash("車庫已重置（Ctrl+Z 可以還原）");
+            RefreshTiles();
+            RefreshLoad();
+            return;
+        }
         if (!ok) return;
         if (confirmAction != null) { var a = confirmAction; confirmAction = null; a(); return; }
         int n = 0;

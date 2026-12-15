@@ -3,7 +3,7 @@ using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>手把按鍵（畫面提示用；名稱用 Xbox 配置）。</summary>
-public enum PadBtn { A, B, X, Y, LB, RB, LT, RT, L3, R3, Start, View, DpadH, DpadV, Dpad, LStick, RStick, MouseL, MouseR, Arrows, ArrowsH, ArrowsV }
+public enum PadBtn { A, B, X, Y, LB, RB, LT, RT, L3, R3, Start, View, DpadH, DpadV, Dpad, LStick, RStick, MouseL, MouseR, Arrows, ArrowsH, ArrowsV, MouseRDel }
 
 /// <summary>
 /// 手把按鍵圖示（程式畫的，漫畫風墨線）：A／B／X／Y 彩色圓鈕、LB／RB／LT／RT 圓角鍵、Start／View、十字鍵、搖桿。
@@ -122,7 +122,7 @@ public static class PadGlyph
         switch (b)
         {
             case PadBtn.LB: case PadBtn.RB: case PadBtn.LT: case PadBtn.RT: return size * 1.55f;
-            case PadBtn.MouseL: case PadBtn.MouseR: return size * 0.78f;
+            case PadBtn.MouseL: case PadBtn.MouseR: case PadBtn.MouseRDel: return size * 0.78f;
             case PadBtn.Arrows: return size * 1.5f;
             case PadBtn.ArrowsH: case PadBtn.ArrowsV: return size * 1.05f;
             default: return size;
@@ -154,6 +154,7 @@ public static class PadGlyph
             case PadBtn.Dpad: Dpad(root, true, true); break;
             case PadBtn.MouseL: MouseIcon(root, true); break;
             case PadBtn.MouseR: MouseIcon(root, false); break;
+            case PadBtn.MouseRDel: MouseIcon(root, false, new Color(0.92f, 0.22f, 0.20f)); break;   // 右鍵刪除：紅色
             case PadBtn.Arrows: ArrowKeys(root); break;
             case PadBtn.ArrowsH: ArrowPair(root, true); break;    // ← →
             case PadBtn.ArrowsV: ArrowPair(root, false); break;   // ↑ ↓
@@ -313,12 +314,12 @@ public static class PadGlyph
         }
     }
 
-    /// <summary>滑鼠：深色圓角身體，按的那一邊（左鍵／右鍵）塗綠。</summary>
-    static void MouseIcon(RectTransform r, bool left)
+    /// <summary>滑鼠：深色圓角身體，按的那一邊（左鍵／右鍵）塗綠（可指定顏色，例如右鍵刪除用紅色）。</summary>
+    static void MouseIcon(RectTransform r, bool left, Color? btnCol = null)
     {
         var body = Img(r, "Body", UiKit.InkSprite, Key);
         UiKit.Stretch(body.rectTransform);
-        var btn = Img(r, "Btn", null, new Color(0.36f, 0.80f, 0.42f));
+        var btn = Img(r, "Btn", null, btnCol ?? new Color(0.36f, 0.80f, 0.42f));
         var br = btn.rectTransform;
         br.anchorMin = new Vector2(left ? 0.18f : 0.52f, 0.55f);
         br.anchorMax = new Vector2(left ? 0.48f : 0.82f, 0.86f);
@@ -329,6 +330,51 @@ public static class PadGlyph
         var line = Img(r, "Line", null, new Color(1f, 1f, 1f, 0.8f));
         line.rectTransform.anchorMin = new Vector2(0.1f, 0.52f); line.rectTransform.anchorMax = new Vector2(0.9f, 0.54f);
         line.rectTransform.offsetMin = line.rectTransform.offsetMax = Vector2.zero;
+    }
+
+    static readonly Sprite[] undoArrow = new Sprite[2];
+    /// <summary>上一步／下一步的彎箭頭（黑色，程式畫的）；redo = 往右彎。</summary>
+    public static Sprite UndoArrow(bool redo)
+    {
+        int k = redo ? 1 : 0;
+        if (undoArrow[k] != null) return undoArrow[k];
+        const int N = 96;
+        var tex = new Texture2D(N, N, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+        var px = new Color32[N * N];
+        Vector2 c = new Vector2(0.2f, -0.6f);
+        const float R = 0.78f, T = 0.13f, a0 = 25f, a1 = 150f;
+        Vector2 end = c + R * new Vector2(Mathf.Cos(a1 * Mathf.Deg2Rad), Mathf.Sin(a1 * Mathf.Deg2Rad));
+        Vector2 dir = new Vector2(-Mathf.Sin(a1 * Mathf.Deg2Rad), Mathf.Cos(a1 * Mathf.Deg2Rad));
+        Vector2 perp = new Vector2(-dir.y, dir.x);
+        Vector2 tip = end + dir * 0.42f, b1 = end - dir * 0.04f + perp * 0.34f, b2 = end - dir * 0.04f - perp * 0.34f;
+        float pxw = 2f / N;
+        for (int y = 0; y < N; y++)
+            for (int x = 0; x < N; x++)
+            {
+                Vector2 p = new Vector2((x + 0.5f) / N * 2f - 1f, (y + 0.5f) / N * 2f - 1f);
+                if (redo) p.x = -p.x;
+                Vector2 q = p - c;
+                float ang = Mathf.Atan2(q.y, q.x) * Mathf.Rad2Deg;
+                float d = ang >= a0 && ang <= a1 ? Mathf.Abs(q.magnitude - R) - T : 9f;
+                // 箭頭（三角形）
+                float e1 = Edge(p, tip, b1), e2 = Edge(p, b1, b2), e3 = Edge(p, b2, tip);
+                float tri = Mathf.Max(e1, Mathf.Max(e2, e3));
+                if (Edge(b1, tip, b2) < 0f) tri = Mathf.Max(-e1, Mathf.Max(-e2, -e3));
+                d = Mathf.Min(d, tri);
+                byte al = (byte)Mathf.RoundToInt(Mathf.Clamp01(0.5f - d / pxw) * 255f);
+                px[y * N + x] = new Color32(20, 16, 18, al);
+            }
+        tex.SetPixels32(px);
+        tex.Apply();
+        undoArrow[k] = Sprite.Create(tex, new Rect(0, 0, N, N), new Vector2(0.5f, 0.5f), 100f);
+        return undoArrow[k];
+    }
+
+    // 點到邊的有號距離（三角形內側為負，順時針三角形）
+    static float Edge(Vector2 p, Vector2 a, Vector2 b)
+    {
+        Vector2 ab = (b - a).normalized;
+        return ab.x * (p.y - a.y) - ab.y * (p.x - a.x);
     }
 
     /// <summary>鍵盤上的四個方向鍵（倒 T 字排的小鍵帽）。</summary>

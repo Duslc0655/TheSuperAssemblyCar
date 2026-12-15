@@ -101,7 +101,7 @@ public class GamepadNav : MonoBehaviour
         if (Time.unscaledTime >= nextScan) { nextScan = Time.unscaledTime + 0.25f; anyButton = PickDefault() != null; }
         bool showPrompts = MenuContext && anyButton;
         if (prompts.root.gameObject.activeSelf != showPrompts) prompts.root.gameObject.SetActive(showPrompts);
-        if (mousePrompts.root.gameObject.activeSelf != showPrompts) mousePrompts.root.gameObject.SetActive(showPrompts);
+        if (mousePrompts.root.gameObject.activeSelf != showPrompts) mousePrompts.root.gameObject.SetActive(showPrompts);   // 鍵鼠的提示也留著
         ShowFrame(null);   // 不畫框了：選到的按鈕直接變亮綠底（UiKit.SetButtonColor 的 selectedColor）
 
         if (!ui)

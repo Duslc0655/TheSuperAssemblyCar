@@ -17,6 +17,11 @@ public class TitleScreen : MonoBehaviour
     public string subtitle = "Super Assembly Car";
     public string startLabel = "按任意鍵進入遊戲";
 
+    [Header("Logo（Resources 路徑，找不到就用文字標題）")]
+    public string logoResource = "UI/TitleLogo";
+    public Vector2 logoPos = new Vector2(0, 205);
+    public float logoHeight = 490f;
+
     [Header("外觀")]
     public Color clothColor = new Color(0.45f, 0.45f, 0.45f, 1f);
     public Color buttonColor = new Color(0.22f, 0.22f, 0.22f, 1f);
@@ -86,11 +91,14 @@ public class TitleScreen : MonoBehaviour
         Stretch(cloth);
         cloth.gameObject.AddComponent<Image>().color = clothColor;
 
-        // 標題
+        // 標題（有 Logo 就用圖）
+        if (!AddLogo(canvasGO.transform))
+        {
         Place(NewText("Title", canvasGO.transform, title, 150, FontStyle.Bold, Color.white),
               new Vector2(0, 140), new Vector2(1600, 230));
         Place(NewText("Subtitle", canvasGO.transform, subtitle, 40, FontStyle.Normal, new Color(1f, 1f, 1f, 0.75f)),
               new Vector2(0, 30), new Vector2(1200, 70));
+        }
 
         // 按任意鍵進入遊戲
         var pt = NewText("PressAnyKey", canvasGO.transform, startLabel, 54, FontStyle.Bold, Color.white);
@@ -112,6 +120,9 @@ public class TitleScreen : MonoBehaviour
         Stretch(paper);
         paper.gameObject.AddComponent<Image>().color = new Color(0.99f, 0.93f, 0.78f, 1f);
 
+        // 標題 Logo（取代爆炸星星＋文字標題＋紅標籤）
+        if (!AddLogo(root))
+        {
         // 爆炸星星（三個轉不同角度的方塊疊起來）
         var burst = NewUI("Burst", root);
         Place(burst, new Vector2(0, 170), new Vector2(10, 10));
@@ -139,6 +150,7 @@ public class TitleScreen : MonoBehaviour
         tag.rectTransform.localRotation = Quaternion.Euler(0, 0, -6f);
         var tagT = UiKit.Label(tag.rectTransform, "T", subtitle, 52, FontStyle.Normal, Color.white);
         UiKit.Stretch(tagT.rectTransform);
+        }
 
         // 世界觀一句話＋天氣圖示
         var line = UiKit.Label(root, "Tagline", "天氣調節塔壞掉的怪天鎮——今天，也只有你的車廠拼得出撐得過去的車。", 30, FontStyle.Normal, UiKit.Ink);
@@ -216,6 +228,22 @@ public class TitleScreen : MonoBehaviour
         group.alpha = 0f;
         group.blocksRaycasts = false;
         group.gameObject.SetActive(false);
+    }
+
+    /// <summary>放上標題 Logo 圖，成功回傳 true。</summary>
+    bool AddLogo(Transform parent)
+    {
+        if (string.IsNullOrEmpty(logoResource)) return false;
+        var sp = Resources.Load<Sprite>(logoResource);
+        if (sp == null) return false;
+        var r = NewUI("Logo", parent);
+        var img = r.gameObject.AddComponent<Image>();
+        img.sprite = sp;
+        img.preserveAspect = true;
+        img.raycastTarget = false;
+        float aspect = sp.rect.width / sp.rect.height;
+        Place(r, logoPos, new Vector2(logoHeight * aspect, logoHeight));
+        return true;
     }
 
     // ---- UI helpers ----

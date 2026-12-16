@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 using UnityEngine.InputSystem;
 
 /// <summary>
@@ -133,12 +133,12 @@ public static class GameInput
     public static bool MenuBackPressed => PadCancelPressed;
     /// <summary>確定：手把 A、空白鍵（Enter 也可以，但不寫在操作指南）。滑鼠左鍵由各自的地方處理。</summary>
     public static bool PadPlacePressed => (!Typing && (KDown(Key.Space) || KDown(Key.Enter) || KDown(Key.NumpadEnter))) || PadDown(p => p.buttonSouth);
-    /// <summary>拆除：E／手把 X（□）。滑鼠模式另外還有右鍵（GridBuilder 處理）。</summary>
-    public static bool PadRemovePressed => (!Typing && !CtrlHeld && KDown(Key.E)) || PadDown(p => p.buttonWest);
-    /// <summary>拆除鍵按住中（長按全部拆除那一類）：E／手把 X（□）。</summary>
-    public static bool PadRemoveHeld => (!Typing && !CtrlHeld && K(Key.E)) || (Pad != null && Pad.buttonWest.isPressed);
-    /// <summary>（停用）E 重置車庫：E 改回「短按拆一塊、長按全拆那一類」；清空車輛改成在「主體」長按。</summary>
-    public static bool ResetGaragePressed => false;
+    /// <summary>拆除：手把 X（□）。鍵鼠用滑鼠右鍵（GridBuilder 處理）；E 改成重置車庫。</summary>
+    public static bool PadRemovePressed => PadDown(p => p.buttonWest);
+    /// <summary>拆除鍵按住中（長按全部拆除那一類）：手把 X（□）。</summary>
+    public static bool PadRemoveHeld => Pad != null && Pad.buttonWest.isPressed;
+    /// <summary>E 單擊：重置車庫（全部移除，會先跳「是否確定重置車庫？」確認框）。</summary>
+    public static bool ResetGaragePressed => !Typing && !CtrlHeld && KDown(Key.E);
     /// <summary>Ctrl+Z：上一步。</summary>
     public static bool UndoPressed => !Typing && CtrlHeld && !K(Key.LeftShift) && !K(Key.RightShift) && KDown(Key.Z);
     /// <summary>Ctrl+Y（或 Ctrl+Shift+Z）：下一步。</summary>

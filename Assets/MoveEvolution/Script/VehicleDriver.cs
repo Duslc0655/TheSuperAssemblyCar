@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 public class VehicleDriver : MonoBehaviour, IVehicleController
@@ -1334,6 +1334,7 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
     void OnGUI()
     {
         if (!showHud || mainChunk == null) return;
+        if (FactoryExitCutscene.AnyPlaying) return;   // 出車過場不顯示時速框
 
         // 底部只放時速；操作說明移到畫面上方（車廠選單的操作指南）
         string warn = EngineCount == 0 ? "主車體沒有引擎"

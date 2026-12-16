@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -37,7 +37,12 @@ public class FactoryExitCutscene : MonoBehaviour
     public float fadeIn = 0.7f;
     public float cameraFov = 55f;
 
-    public bool Playing { get; private set; }
+    bool playing;
+    public bool Playing { get => playing; private set { if (playing == value) return; playing = value; playingCount += value ? 1 : -1; } }
+    /// <summary>有出車過場正在播（VehicleDriver 用來藏底部的時速框）。</summary>
+    public static bool AnyPlaying => playingCount > 0;
+    static int playingCount;
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)] static void ResetStatic() { playingCount = 0; }
 
     System.Action onDone;
     Transform car;

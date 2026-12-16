@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
@@ -24,30 +24,31 @@ public class PassengerChatter : MonoBehaviour
         var s = new Dictionary<Ev, List<Line>>();
         void A(Ev e, int who, string t) { if (!s.ContainsKey(e)) s[e] = new List<Line>(); s[e].Add(new Line(who, t)); }
 
-        if (commission == 1)   // 林阿嬤（0）＋孫子（1），載雞蛋和青菜
+        if (commission == 1)   // 林阿嬤（0，開車的人）＋孫子（1，坐旁邊），載雞蛋和青菜
         {
-            A(Ev.Start, 0, "阿弟啊，慢慢開喔。");
-            A(Ev.Start, 1, "出發！衝啊！");
+            A(Ev.Start, 0, "坐好喔，阿嬤要出發囉。");
+            A(Ev.Start, 1, "阿嬤衝啊！");
             A(Ev.Bump, 0, "哎喲我的腰！");
             A(Ev.Bump, 0, "這路是被炸過喔？");
-            A(Ev.Bump, 1, "哇喔～再一次！");
-            A(Ev.Brake, 0, "開那麼快要去投胎喔！");
+            A(Ev.Bump, 1, "哇喔～阿嬤再壓一個！");
+            A(Ev.Brake, 0, "哎喲，阿嬤踩太大力了！");
             A(Ev.Brake, 1, "阿嬤，妳的假牙飛出來了！");
-            A(Ev.Brake, 1, "好好玩！");
+            A(Ev.Brake, 1, "阿嬤，妳是賽車手喔！");
             A(Ev.RainWet, 0, "我的頭髮！早上剛去燙的！");
             A(Ev.RainWet, 1, "下雨了！可以玩水嗎？");
-            A(Ev.RainDry, 0, "還好有屋頂，阿弟有在想喔。");
+            A(Ev.RainDry, 0, "還好有屋頂，那個阿弟車子做得不錯。");
             A(Ev.Kid, 1, "是我同學！嗨～！");
-            A(Ev.Kid, 0, "小心小孩！");
+            A(Ev.Kid, 0, "唉喲，阿嬤差點沒看到！");
             A(Ev.CargoHurt, 0, "我的蛋！！");
             A(Ev.CargoHurt, 1, "阿嬤，蛋好像變炒蛋了。");
-            A(Ev.Dizzy, 0, "我要下車……");
-            A(Ev.Dizzy, 0, "頭好暈，比坐船還暈……");
-            A(Ev.Fast, 0, "你是在開飛機喔？");
+            A(Ev.Dizzy, 1, "阿嬤，我想吐……");
+            A(Ev.Dizzy, 0, "這台車晃到阿嬤自己都頭暈……");
+            A(Ev.Fast, 1, "阿嬤妳在開飛機喔？");
+            A(Ev.Fast, 0, "阿嬤年輕時也是飆仔啦！");
             A(Ev.NearGoal, 1, "快到了！快到了！");
             A(Ev.NearGoal, 0, "到了到了，阿彌陀佛。");
-            A(Ev.Success, 0, "下次還找你！");
-            A(Ev.Success, 1, "再載我一次！");
+            A(Ev.Success, 0, "這台車真好開，下次還找你！");
+            A(Ev.Success, 1, "阿嬤明天再載我一次！");
             A(Ev.Ejected, 0, "哎呀呀呀——！");
             A(Ev.Ejected, 1, "我會飛了——！");
             A(Ev.Hurt, 0, "哎喲我的老腰！");

@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
@@ -101,7 +101,7 @@ public class GamepadNav : MonoBehaviour
         if (Time.unscaledTime >= nextScan) { nextScan = Time.unscaledTime + 0.25f; anyButton = PickDefault() != null; }
         bool showPrompts = MenuContext && anyButton;
         if (prompts.root.gameObject.activeSelf != showPrompts) prompts.root.gameObject.SetActive(showPrompts);
-        if (mousePrompts.root.gameObject.activeSelf != showPrompts) mousePrompts.root.gameObject.SetActive(showPrompts);   // 鍵鼠的提示也留著
+        if (mousePrompts.root.gameObject.activeSelf) mousePrompts.root.gameObject.SetActive(false);   // 鍵鼠不顯示選單提示：只有用手把時才出現（prompts 是 padOnly，自己會跟著手把模式切換）
         ShowFrame(null);   // 不畫框了：選到的按鈕直接變亮綠底（UiKit.SetButtonColor 的 selectedColor）
 
         if (!ui)

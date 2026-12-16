@@ -1027,6 +1027,7 @@ public static class CarShell
                 var g = Object.Instantiate(sm, holder, false);
                 g.name = "SteeringWheel";
                 g.transform.localPosition = new Vector3(wx, cellSize * 0.3f, cellSize * 0.85f);
+                g.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);   // 模型的轉向柱朝 -Z：轉過來讓轉向柱插進儀表板、盤面朝駕駛（上緣往前傾）
                 g.transform.localScale = Vector3.one * cellSize * 0.5f;
             }
         }

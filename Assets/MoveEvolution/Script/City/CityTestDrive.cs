@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UI;
@@ -295,7 +295,7 @@ public class CityTestDrive : MonoBehaviour
 
         const string K = "<color=#ffd27a>";
         var help = UiKit.Label(pr, "Help",
-            K + "N</color>／" + K + "View</color> 切換\n" + K + "R</color>／" + K + "Y</color> " + (level != null ? "重來" : "放回車道"),
+            K + "R</color>　" + (level != null ? "重來" : "放回車道"),   // 切換駕駛看按鈕角落的 N；手把的 Y 由下面的 PadPrompts 顯示
             20, FontStyle.Normal, new Color(1f, 1f, 1f, 0.85f), TextAnchor.MiddleLeft);
         help.supportRichText = true;
         UiKit.Anchor(help.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(14f, 8f), new Vector2(200f, 52f));

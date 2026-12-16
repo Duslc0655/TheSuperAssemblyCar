@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 public enum FailKind { None, PassengerComfort, PassengerEjected, CargoBroken, CargoWet, CargoLost, Flipped, HitPedestrian, CarBroken, Fell, PassengerInjured }
@@ -185,6 +185,18 @@ public class LevelRunner : MonoBehaviour
     public float LastRerouteTime => lastReroute;
     public int RerouteCount { get; private set; }
 
+    // 任務失敗：導航線在 NavFadeTime 秒內漸淡，淡完就關掉
+    const float NavFadeTime = 1.2f;
+    float navFade;
+    void FadeNavOnFail()
+    {
+        if (Success || navLine == null || !navLine.gameObject.activeSelf) return;
+        navFade += Time.deltaTime / NavFadeTime;
+        var m = navLine.sharedMaterial;
+        if (m != null) { var c = m.color; c.a = 0.55f * Mathf.Clamp01(1f - navFade); m.color = c; }
+        if (navFade >= 1f) navLine.gameObject.SetActive(false);
+    }
+
     void BuildNavLine()
     {
         var go = new GameObject("NavLine");
@@ -315,7 +327,8 @@ public class LevelRunner : MonoBehaviour
 
     void Update()
     {
-        if (!started || Finished) return;
+        if (Finished) { FadeNavOnFail(); return; }
+        if (!started) return;
         Elapsed += Time.deltaTime;
         TrackProgress();
         UpdateNav();

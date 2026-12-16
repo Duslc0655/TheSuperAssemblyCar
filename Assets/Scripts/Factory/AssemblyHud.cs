@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -525,7 +525,8 @@ public class AssemblyHud : MonoBehaviour
         {
             new PadPrompts.Item("確定", new[] { "Space" }),   // 左鍵、Enter 也能確定，但不寫出來
             new PadPrompts.Item("返回", new[] { "Esc" }),
-            new PadPrompts.Item("拆除（長按全拆）", new[] { "E" }),   // 滑鼠右鍵也能拆，但不寫出來
+            new PadPrompts.Item("刪除", PadBtn.MouseRDel),       // 滑鼠右鍵（紅色）：拆指著的那一塊
+            new PadPrompts.Item("全部移除", new[] { "E" }),      // E 單擊：重置車庫（先跳確認框）
             new PadPrompts.Item("轉向", new[] { "Q" }),
             new PadPrompts.Item("選擇", PadBtn.ArrowsH),
             new PadPrompts.Item("視角遠近", PadBtn.ArrowsV),

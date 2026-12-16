@@ -97,7 +97,7 @@ public static class GearUi
         return b;
     }
 
-    /// <summary>失敗後、診斷表單前的齒輪頁。齒輪用完時只有「重新接單」。</summary>
+    /// <summary>失敗後、診斷表單前的齒輪頁。齒輪用完時只有「回車廠」（齒輪補滿，車子和存檔留著）。</summary>
     public static GameObject FailPage(Transform canvas, int left, Action onContinue, Action onRestart)
     {
         var top = UiKit.NewCanvas("GearPageCanvas", 200);   // 自己一張最上層的畫布，不會被別的面板蓋住
@@ -119,8 +119,8 @@ public static class GearUi
         }
         else
         {
-            Label(box.transform, "齒輪用完了！\n這張委託要從頭開始（車子清空、齒輪補滿）", 24, Color.white, new Vector2(0f, -250f), new Vector2(600f, 70f));
-            main = Btn(box.transform, "重新接單", new Color(0.13f, 0.45f, 0.26f, 1f), new Vector2(0f, 22f), new Vector2(240f, 64f), 28);
+            Label(box.transform, "齒輪用完了！齒輪補滿、回車廠重新來過\n（車子和存檔都會留著）", 24, Color.white, new Vector2(0f, -250f), new Vector2(600f, 70f));
+            main = Btn(box.transform, "回車廠", new Color(0.13f, 0.45f, 0.26f, 1f), new Vector2(0f, 22f), new Vector2(240f, 64f), 28);
             main.onClick.AddListener(() => onRestart?.Invoke());
         }
         main.navigation = new Navigation { mode = Navigation.Mode.None };
@@ -143,7 +143,7 @@ public static class GearUi
         var row = usedUp ? Row(box.transform, 0, 52f) : Row(box.transform, left, 52f, cost);   // 這次會用完：全部灰的，不畫紅色
         row.anchorMin = row.anchorMax = new Vector2(0.5f, 1f);
         row.anchoredPosition = new Vector2(0f, -104f);
-        string after = cost > 0 && left - cost <= 0 ? "（用完了：這張委託會從頭開始）" : "剩 " + (left - cost) + " 個齒輪";
+        string after = cost > 0 && left - cost <= 0 ? "（用完了：齒輪補滿、重新來過，車子和存檔留著）" : "剩 " + (left - cost) + " 個齒輪";
         Label(box.transform, after, 18, new Color(1f, 0.85f, 0.5f), new Vector2(0f, -140f), new Vector2(460f, 28f));
         var ok = Btn(box.transform, "確定", new Color(0.62f, 0.20f, 0.18f, 0.9f), new Vector2(-85f, 16f), new Vector2(150f, 54f), 24);
         var cancel = Btn(box.transform, "取消", new Color(0.35f, 0.36f, 0.40f, 0.9f), new Vector2(85f, 16f), new Vector2(150f, 54f), 24);

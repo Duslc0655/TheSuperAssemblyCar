@@ -248,11 +248,12 @@ public class AssemblyHud : MonoBehaviour
         });
         PadGlyph.Badges(orders, PadBtn.B, "Esc", 34f);
         // 基礎款（取代車廠內試駕）：每張委託一台「剛好符合必須條件」的提示車，自由組裝沒有
-        basicBtn = UiKit.Button(parent, "Basic", "基礎款", 24, new Color(0.25f, 0.25f, 0.28f, 0.95f));
+        // 存檔（取代基礎款）：每張委託、自由組裝各自有 3 格
+        basicBtn = UiKit.Button(parent, "Saves", "存檔", 24, new Color(0.25f, 0.25f, 0.28f, 0.95f));
         UiKit.Anchor((RectTransform)basicBtn.transform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(184f, -22f), new Vector2(150f, 58f));
-        basicBtn.onClick.AddListener(OpenBasicConfirm);
+        basicBtn.onClick.AddListener(OpenSaves);
         PadGlyph.Badges(basicBtn, PadBtn.View, "T", 34f);
-        Hover(basicBtn.gameObject, "基礎款：換成這張委託最基本的車（剛好符合必須條件）。目前的車會被蓋掉。");
+        Hover(basicBtn.gameObject, "存檔：把現在的車存起來，或讀回之前存的車。每張委託、自由組裝各有 3 格，互不影響。");
         pointsText = UiKit.Label(parent, "Points", "", 24, FontStyle.Bold, new Color(1f, 0.85f, 0.45f), TextAnchor.MiddleLeft);
         UiKit.Anchor(pointsText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(28f, -86f), new Vector2(320f, 36f));
         pointsText.gameObject.AddComponent<Shadow>().effectColor = new Color(0, 0, 0, 0.8f);
@@ -1454,6 +1455,13 @@ public class AssemblyHud : MonoBehaviour
         if (!show || driving) { cardFor = -1; return; }
 
         // 「全部拆除？」確認框開著：只處理確認框（選單模式，按鈕用十字鍵選）
+        // 存檔視窗開著：只處理它（返回鍵關掉）
+        if (saveRoot != null && saveRoot.activeSelf)
+        {
+            if (GameInput.MenuBackPressed) CloseSaves();
+            return;
+        }
+
         if (confirmRoot != null && confirmRoot.activeSelf)
         {
             if (GameInput.MenuBackPressed) CloseConfirm(false);
@@ -1550,7 +1558,7 @@ public class AssemblyHud : MonoBehaviour
         }
         // Start（G）出發、R3（R）換駕駛、View（T）基礎款
         if (GameInput.PadStartPressed) { menu.DepartFromUI(); return true; }
-        if (GameInput.TestDrivePressed) { OpenBasicConfirm(); return true; }
+        if (GameInput.TestDrivePressed) { OpenSaves(); return true; }
         if (GameInput.PadDriverTogglePressed) menu.ToggleDriveFromUI();
         return false;
     }
@@ -1636,7 +1644,138 @@ public class AssemblyHud : MonoBehaviour
         GamepadNav.Focus(confirmCancel.gameObject);   // 預設選「取消」
     }
 
-    Button basicBtn;
+    Button basicBtn;   // 左上「存檔」
+
+    // ───────── 存檔：每張委託、自由組裝各自 3 格（PlayerPrefs，失敗、重來都不會清掉）─────────
+    const int SaveSlotCount = 3;
+    GameObject saveRoot;
+    Text saveTitle;
+    readonly Text[] slotInfo = new Text[SaveSlotCount];
+    readonly Button[] slotSave = new Button[SaveSlotCount], slotLoad = new Button[SaveSlotCount];
+    Button saveClose;
+
+    /// <summary>目前在哪一個存檔區：委託 c{id}，自由組裝 free。</summary>
+    static string SaveContext()
+    {
+        var c = TestDriveSession.CurrentCommission;
+        return OrderBook.Free || c == null ? "free" : "c" + c.id;
+    }
+
+    static string SaveKey(string ctx, int i) { return "SAC_carsave_" + ctx + "_" + i; }
+
+    static CarBlueprint ReadSlot(string ctx, int i)
+    {
+        string json = PlayerPrefs.GetString(SaveKey(ctx, i), "");
+        if (string.IsNullOrEmpty(json)) return null;
+        try { return JsonUtility.FromJson<CarBlueprint>(json); } catch { return null; }
+    }
+
+    void OpenSaves()
+    {
+        if (builder == null) return;
+        if (saveRoot == null) BuildSaves();
+        RefreshSaves();
+        saveRoot.SetActive(true);
+        saveRoot.transform.SetAsLastSibling();
+        builder.enabled = false;
+        GamepadNav.Focus(slotSave[0].gameObject);
+    }
+
+    void CloseSaves()
+    {
+        if (saveRoot == null) return;
+        saveRoot.SetActive(false);
+        builder.enabled = true;
+        var es = UnityEngine.EventSystems.EventSystem.current;
+        if (es != null) es.SetSelectedGameObject(null);
+    }
+
+    void SaveTo(int i)
+    {
+        var bp = builder.Snapshot();
+        bp.name = "存檔 " + (i + 1);
+        string ctx = SaveContext();
+        PlayerPrefs.SetString(SaveKey(ctx, i), JsonUtility.ToJson(bp));
+        PlayerPrefs.SetString(SaveKey(ctx, i) + "_time", DateTime.Now.ToString("MM/dd HH:mm"));
+        PlayerPrefs.Save();
+        RefreshSaves();
+        Flash("存到「存檔 " + (i + 1) + "」了");
+    }
+
+    void LoadFrom(int i)
+    {
+        var bp = ReadSlot(SaveContext(), i);
+        if (bp == null) { Flash("「存檔 " + (i + 1) + "」是空的"); return; }
+        builder.LoadBlueprint(bp);
+        CloseSaves();
+        RefreshTiles();
+        RefreshLoad();
+        Flash("讀取「存檔 " + (i + 1) + "」（Ctrl+Z 可以回到剛剛的車）");
+    }
+
+    void RefreshSaves()
+    {
+        string ctx = SaveContext();
+        var c = TestDriveSession.CurrentCommission;
+        saveTitle.text = ctx == "free" ? "存檔（自由組裝）" : "存檔（" + c.client + " 的委託）";
+        for (int i = 0; i < SaveSlotCount; i++)
+        {
+            var bp = ReadSlot(ctx, i);
+            string head = "<b>存檔 " + (i + 1) + "</b>　";
+            if (bp == null) { slotInfo[i].text = head + "<color=#9aa3ad>（空）</color>"; }
+            else
+            {
+                string chassis = "沒有底座";
+                foreach (var b in bp.blocks)
+                {
+                    var d = CarLibrary.FindPart(b.part);
+                    if (d != null && d.chassisId != null) { chassis = d.displayName; break; }
+                }
+                slotInfo[i].text = head + chassis + "・" + bp.blocks.Count + " 個零件\n<size=16><color=#9aa3ad>" + PlayerPrefs.GetString(SaveKey(ctx, i) + "_time", "") + "</color></size>";
+            }
+            slotSave[i].GetComponentInChildren<Text>().text = bp == null ? "存" : "覆蓋";
+            var lt = slotLoad[i].GetComponentInChildren<Text>();
+            lt.color = bp == null ? new Color(1f, 1f, 1f, 0.35f) : Color.white;
+        }
+    }
+
+    void BuildSaves()
+    {
+        var box = UiKit.Panel(root.transform, "SaveSlots", new Color(0.08f, 0.12f, 0.18f, 0.88f));
+        UiKit.Anchor(box.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 60f), new Vector2(560f, 400f));
+        saveRoot = box.gameObject;
+        saveTitle = UiKit.Label(box.rectTransform, "Title", "存檔", 28, FontStyle.Bold, Color.white);
+        UiKit.Anchor(saveTitle.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -14f), new Vector2(520f, 44f));
+        for (int i = 0; i < SaveSlotCount; i++)
+        {
+            int k = i;
+            float y = -72f - i * 92f;
+            var row = UiKit.Panel(box.rectTransform, "Slot" + i, new Color(1f, 1f, 1f, 0.06f));
+            UiKit.Anchor(row.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, y), new Vector2(520f, 80f));
+            slotInfo[i] = UiKit.Label(row.rectTransform, "Info", "", 20, FontStyle.Normal, Color.white, TextAnchor.MiddleLeft);
+            slotInfo[i].supportRichText = true;
+            UiKit.Anchor(slotInfo[i].rectTransform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(16f, 0f), new Vector2(290f, 72f));
+            slotSave[i] = UiKit.Button(row.rectTransform, "Save", "存", 22, new Color(0.13f, 0.45f, 0.26f, 0.95f));
+            UiKit.Anchor((RectTransform)slotSave[i].transform, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-118f, 0f), new Vector2(96f, 56f));
+            slotSave[i].onClick.AddListener(() => SaveTo(k));
+            slotLoad[i] = UiKit.Button(row.rectTransform, "Load", "讀取", 22, new Color(0.20f, 0.35f, 0.60f, 0.95f));
+            UiKit.Anchor((RectTransform)slotLoad[i].transform, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-12f, 0f), new Vector2(96f, 56f));
+            slotLoad[i].onClick.AddListener(() => LoadFrom(k));
+        }
+        saveClose = UiKit.Button(box.rectTransform, "Close", "關閉", 22, new Color(0.35f, 0.36f, 0.40f, 0.95f));
+        UiKit.Anchor((RectTransform)saveClose.transform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 14f), new Vector2(160f, 50f));
+        saveClose.onClick.AddListener(CloseSaves);
+        // 十字鍵：上下換格、左右在「存／讀取」之間
+        for (int i = 0; i < SaveSlotCount; i++)
+        {
+            Selectable up = i > 0 ? slotSave[i - 1] : null, upL = i > 0 ? slotLoad[i - 1] : null;
+            Selectable dn = i < SaveSlotCount - 1 ? slotSave[i + 1] : (Selectable)saveClose, dnL = i < SaveSlotCount - 1 ? slotLoad[i + 1] : (Selectable)saveClose;
+            slotSave[i].navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnRight = slotLoad[i], selectOnUp = up, selectOnDown = dn };
+            slotLoad[i].navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnLeft = slotSave[i], selectOnUp = upL, selectOnDown = dnL };
+        }
+        saveClose.navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnUp = slotSave[SaveSlotCount - 1] };
+        saveRoot.SetActive(false);
+    }
     System.Action confirmAction;   // 不是 null：確認框是別的用途（基礎款），按確定就跑這個
 
     void OpenBasicConfirm()
@@ -1956,7 +2095,6 @@ public class AssemblyHud : MonoBehaviour
     void RefreshCard()
     {
         var c = TestDriveSession.CurrentCommission;
-        if (basicBtn != null && basicBtn.gameObject.activeSelf != (c != null && !OrderBook.Free)) basicBtn.gameObject.SetActive(c != null && !OrderBook.Free);   // 自由組裝沒有基礎款
         int id = c != null ? c.id : 0;
         if (id != cardFor) BuildCardStatic(c);
         cardFor = id;

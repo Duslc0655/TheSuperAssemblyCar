@@ -35,13 +35,15 @@ public static class TestDriveSession
         SceneManager.LoadScene(CityScene);
     }
 
-    /// <summary>齒輪用完：這張委託從頭來（車清空、齒輪補滿），回到訂單列表。</summary>
+    /// <summary>
+    /// 齒輪用完：齒輪補滿、回車廠重新來過。
+    /// 車子不清掉（帶回組裝畫面）、左上的存檔也都留著（存檔本來就不會因為失敗被刪）。
+    /// </summary>
     public static void RestartCommission()
     {
         var c = CurrentCommission;
         if (c != null) PlayerProgress.RefillGears(c.id);
-        Blueprint = null;
-        BackToFactory(true);
+        BackToFactory(false);
     }
 
     public static void BackToFactory(bool openOrders = false)

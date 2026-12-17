@@ -30,17 +30,17 @@ public class AssemblyHud : MonoBehaviour
     static readonly string[] KindNames = { "基底", "主體", "外觀", "引擎", "輪胎", "方向盤", "懸吊", "座椅", "載物籃", "尾翼", "保險桿", "材質" };
     static readonly string[] KindIntro =
     {
-        "車子的底盤：決定車型、輪距和基本性能。", "在底盤上疊方塊，蓋出車身。", "車漆顏色和貼紙。",
+        "車子的底盤：決定車型、輪距和基本性能。", "在底盤上疊方塊，蓋出車身。", "車漆顏色和貼紙：選好以後，點車上的方塊塗上去。",
         "讓車子跑得動的動力。", "四顆輪子一起換：抓地力、速度都不一樣。", "決定車子怎麼轉彎。", "避震器。",
         "給乘客坐的位子。", "放貨物的籃子，和綁貨物的固定架。", "裝在車尾。", "裝在車頭車尾。",
-        "整台車的主體、薄板用什麼做。",
+        "主體、薄板用什麼做：選好以後，點車上的方塊換上去（每一塊可以不一樣）。",
     };
     static readonly string[] KindUse =
     {
-        "先選一台底盤，再往上加東西。", "主體加負荷上限、能遮雨；薄板當地板、車門、車頂。", "純外觀，不影響性能。",
+        "先選一台底盤，再往上加東西。", "主體加負荷上限、能遮雨；薄板當地板、車門、車頂。", "純外觀，不影響性能。左鍵塗、右鍵還原。",
         "越多越快，但很重。", "晴天、雨天、爛路各有適合的輪胎。", "有的穩、有的快、有的很怪。", "越好越穩、坐起來越舒服。",
         "委託的乘客要有位子坐。", "貨物要有籃子裝；有固定，急煞時貨物才不會飛出去。", "強風比較不會被吹翻。", "撞到東西比較不會壞。",
-        "形狀不變：輕重、耐撞、負荷上限都不一樣，還有怪效果。",
+        "形狀不變：輕重、耐撞、負荷上限都不一樣，還有怪效果。左鍵換、右鍵換回鋼板。",
     };
     Kind? kind;   // null = 正在看「種類」清單；有值 = 正在看這個種類的零件
 
@@ -249,11 +249,11 @@ public class AssemblyHud : MonoBehaviour
         PadGlyph.Badges(orders, PadBtn.B, "Esc", 34f);
         // 基礎款（取代車廠內試駕）：每張委託一台「剛好符合必須條件」的提示車，自由組裝沒有
         // 存檔（取代基礎款）：每張委託、自由組裝各自有 3 格
-        basicBtn = UiKit.Button(parent, "Saves", "存檔", 24, new Color(0.25f, 0.25f, 0.28f, 0.95f));
+        basicBtn = UiKit.Button(parent, "Saves", "存檔・工具", 22, new Color(0.25f, 0.25f, 0.28f, 0.95f));
         UiKit.Anchor((RectTransform)basicBtn.transform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(184f, -22f), new Vector2(150f, 58f));
         basicBtn.onClick.AddListener(OpenSaves);
         PadGlyph.Badges(basicBtn, PadBtn.View, "T", 34f);
-        Hover(basicBtn.gameObject, "存檔：把現在的車存起來，或讀回之前存的車。每張委託、自由組裝各有 3 格，互不影響。");
+        Hover(basicBtn.gameObject, "存檔・工具：把現在的車存起來或讀回之前存的車（每張委託、自由組裝各 3 格），還有上一步、下一步、重置車庫。");
         pointsText = UiKit.Label(parent, "Points", "", 24, FontStyle.Bold, new Color(1f, 0.85f, 0.45f), TextAnchor.MiddleLeft);
         UiKit.Anchor(pointsText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(28f, -86f), new Vector2(320f, 36f));
         pointsText.gameObject.AddComponent<Shadow>().effectColor = new Color(0, 0, 0, 0.8f);
@@ -311,12 +311,12 @@ public class AssemblyHud : MonoBehaviour
     void SaveSlot(int i)
     {
         if (builder == null || builder.IsTestDriving) return;
-        var bp = new CarBlueprint { name = SlotName(i), paint = builder.paint, sticker = builder.sticker, equip = builder.equip.Clone() };
+        var bp = new CarBlueprint { name = SlotName(i), equip = builder.equip.Clone() };
         foreach (var kv in builder.Blocks)
         {
             var info = kv.Value != null ? kv.Value.GetComponent<BlockInfo>() : null;
             if (info == null || info.def == null) continue;
-            bp.blocks.Add(BlueprintBlock.From(kv.Key, info.def, kv.Value.GetComponent<BlockInfo>().rot));
+            bp.blocks.Add(BlueprintBlock.From(kv.Key, info));
         }
         if (bp.blocks.Count == 0) { Flash("格子上沒有零件，不用存"); return; }
         CarLibrary.Save(bp);
@@ -330,7 +330,7 @@ public class AssemblyHud : MonoBehaviour
     /// 配備：操縱 Lv1、懸吊 Lv1、大燈。</summary>
     public static CarBlueprint SampleSedan()
     {
-        var bp = new CarBlueprint { name = "SampleSedan", paint = 1, sticker = 0 };
+        var bp = new CarBlueprint { name = "SampleSedan" };
         bp.equip.steer = 1; bp.equip.susp = 1; bp.equip.lights = true;
         System.Action<int, int, int, string> add = (x, y, z, part) => bp.blocks.Add(new BlueprintBlock { x = x, y = y, z = z, part = part });
         System.Action<int, int, int, int> slab = (x, y, z, axis) =>
@@ -367,6 +367,7 @@ public class AssemblyHud : MonoBehaviour
             slab(x, 4, -4, 1);                                     // 後窗底
             for (int z = -4; z <= 2; z += 2) slab(x, 5, z, 1);    // 車頂
         }
+        foreach (var b in bp.blocks) { var d = CarLibrary.FindPart(b.part); if (d != null && d.IsBodyLike) b.paint = 1; }   // 紅色車漆（每一塊）
         return bp;
     }
 
@@ -492,7 +493,8 @@ public class AssemblyHud : MonoBehaviour
         UiKit.Stretch(viewport);
         var vimg = viewport.gameObject.AddComponent<Image>();
         vimg.color = new Color(0f, 0f, 0f, 0f);   // 透明，只是讓滾輪打得到
-        viewport.gameObject.AddComponent<RectMask2D>();
+        // 遮罩往上、左右多留一點：卡牌浮起來、放大時不會被切掉
+        viewport.gameObject.AddComponent<RectMask2D>().padding = new Vector4(-18f, -6f, -18f, -44f);
         content = UiKit.NewUI("Content", viewport);
         content.anchorMin = content.anchorMax = new Vector2(0f, 1f);
         content.pivot = new Vector2(0f, 1f);
@@ -739,9 +741,31 @@ public class AssemblyHud : MonoBehaviour
         padFocus = -1;
         foreach (var tv in tiles)
             if (tv.btn != null) padItems.Add(new PadItem { rect = (RectTransform)tv.btn.transform, tv = tv });
+        // 卡牌手感：一張一張發出來、指到會浮起來（CardHover）
+        int n = 0;
+        foreach (var tv in tiles)
+        {
+            if (tv.btn == null || !tv.btn.transform.IsChildOf(content)) continue;
+            var card = tv.btn.GetComponent<CardHover>();
+            if (card == null) card = tv.btn.gameObject.AddComponent<CardHover>();
+            card.dealDelay = Mathf.Min(n++ * 0.035f, 0.4f);
+        }
     }
 
     /// <summary>打開一個種類（看零件）；null = 回到種類清單。</summary>
+    // ───────── 刷子：材質、車漆、貼紙（選了以後點車上的方塊才塗上去）─────────
+    int matPick = -1, paintPick = -1, stickerPick = -1;   // -1 = 還沒選
+    bool lookSticker;   // 外觀：現在拿的是貼紙（false = 車漆）
+
+    void UpdateBrush()
+    {
+        var b = GridBuilder.Brush.None; int v = -1;
+        if (kind == Kind.Material) { b = GridBuilder.Brush.Material; v = matPick; }
+        else if (kind == Kind.Look) { b = lookSticker ? GridBuilder.Brush.Sticker : GridBuilder.Brush.Paint; v = lookSticker ? stickerPick : paintPick; }
+        builder.brush = b;
+        builder.brushValue = v;
+    }
+
     void OpenKind(Kind? k)
     {
         Kind? from = kind;
@@ -790,8 +814,9 @@ public class AssemblyHud : MonoBehaviour
                 break;
             case Kind.Material:
                 BuildChoiceRow(x, EquipmentCatalog.MatNames, EquipmentCatalog.MatIntro, EquipmentCatalog.MatUse, EquipmentCatalog.MatLoad,
-                               e => e.material, (e, v) => e.material = v,
-                               new[] { "EquipIcons/Mat_0", "EquipIcons/Mat_1", "EquipIcons/Mat_2", "EquipIcons/Mat_3", "EquipIcons/Mat_4", "EquipIcons/Mat_5" });
+                               e => matPick, (e, v) => { },
+                               new[] { "EquipIcons/Mat_0", "EquipIcons/Mat_1", "EquipIcons/Mat_2", "EquipIcons/Mat_3", "EquipIcons/Mat_4", "EquipIcons/Mat_5" },
+                               null, k => { matPick = k; Flash("點車上的主體、薄板換成「" + EquipmentCatalog.MatNames[k] + "」（按住拖曳連續換，右鍵換回鋼板）"); });
                 break;
             case Kind.Susp:
                 BuildChoiceRow(x, EquipmentCatalog.SuspNames, EquipmentCatalog.SuspIntro, EquipmentCatalog.SuspUse, EquipmentCatalog.SuspLoad,
@@ -883,7 +908,7 @@ public class AssemblyHud : MonoBehaviour
             case Kind.Base: { var d = OnCar(PartType.Chassis); sp = Resources.Load<Sprite>("ChassisIcons/" + (d != null ? d.chassisId : "Sedan")); break; }
             case Kind.BodyBlocks: return PartIconSet.Get(PartType.Body);
             case Kind.Look: sp = Resources.Load<Sprite>("EquipIcons/Kind_Look"); break;
-            case Kind.Material: sp = Resources.Load<Sprite>("EquipIcons/Mat_" + EquipmentCatalog.MatOf(eq)); break;
+            case Kind.Material: sp = Resources.Load<Sprite>("EquipIcons/Mat_" + Mathf.Max(0, matPick)); break;
             case Kind.Engine: { var d = OnCar(PartType.Engine); sp = Resources.Load<Sprite>("EngineIcons/" + (d != null && d.engineId != null ? d.engineId : "Gasoline")); break; }
             case Kind.Tires:
             {
@@ -1070,8 +1095,8 @@ public class AssemblyHud : MonoBehaviour
             var b = UiKit.Button(area, "Paint" + i, i == 0 ? "原色" : "", 16, CarDecor.Paints[i]);
             UiKit.Anchor((RectTransform)b.transform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(100f + i * 86f, -14f), new Vector2(76f, 76f));
             var lb = b.GetComponentInChildren<Text>(); lb.color = new Color(0.15f, 0.15f, 0.15f);
-            b.onClick.AddListener(() => { builder.SetLook(k, builder.sticker); RefreshTiles(); });
-            Hover(b.gameObject, Tip("車漆・" + CarDecor.PaintNames[i], "幫車身主體換顏色。", "純外觀，不影響性能。"));
+            b.onClick.AddListener(() => { paintPick = k; lookSticker = false; RefreshTiles(); Flash("點車上的方塊塗成「" + CarDecor.PaintNames[k] + "」（按住拖曳連續塗，右鍵還原）"); });
+            Hover(b.gameObject, Tip("車漆・" + CarDecor.PaintNames[i], "選好以後點車上的主體、薄板，一塊一塊塗。", "純外觀，不影響性能。"));
             tv.btn = b;
             tv.frame = b.GetComponent<Image>();
             tv.sel = SelFrame((RectTransform)b.transform);
@@ -1087,8 +1112,8 @@ public class AssemblyHud : MonoBehaviour
             var b = UiKit.Button(area, "Sticker" + i, i == 0 ? "不貼" : "", 18, TileCol);
             UiKit.Anchor((RectTransform)b.transform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(100f + i * 86f, -104f), new Vector2(76f, 76f));
             if (i > 0) IconKit.Add(b.transform, CarDecor.Stickers[i], CarDecor.StickerColors[i], new Vector2(0.5f, 0.5f), Vector2.zero, 56f);
-            b.onClick.AddListener(() => { builder.SetLook(builder.paint, k); RefreshTiles(); });
-            Hover(b.gameObject, Tip("貼紙・" + CarDecor.StickerNames[i], i == 0 ? "把貼紙撕掉。" : "貼在車身兩側。", "純外觀，不影響性能。"));
+            b.onClick.AddListener(() => { stickerPick = k; lookSticker = true; RefreshTiles(); Flash(k == 0 ? "點方塊的某一面，把那一面的貼紙撕掉" : "點方塊的哪一面，就把「" + CarDecor.StickerNames[k] + "」貼在哪一面（右鍵撕掉）"); });
+            Hover(b.gameObject, Tip("貼紙・" + CarDecor.StickerNames[i], i == 0 ? "選這個再點方塊的某一面：把那一面的貼紙撕掉。" : "選好以後點方塊的哪一面，就貼在哪一面。", "純外觀，不影響性能。"));
             tv.btn = b;
             tv.frame = b.GetComponent<Image>();
             tv.sel = SelFrame((RectTransform)b.transform);
@@ -1180,7 +1205,8 @@ public class AssemblyHud : MonoBehaviour
 
     /// <summary>一排「挑一個」的零件（方向盤、尾翼、保險桿）：存在配備裡，一台車一個。</summary>
     void BuildChoiceRow(float x, string[] names, string[] intros, string[] uses, float[] loads,
-                        System.Func<Equipment, int> get, System.Action<Equipment, int> set, string[] icons = null, System.Func<string> blocked = null)
+                        System.Func<Equipment, int> get, System.Action<Equipment, int> set, string[] icons = null, System.Func<string> blocked = null,
+                        System.Action<int> pick = null)
     {
         const float w = 170f, h = 174f, gap = 12f;
         for (int i = 0; i < names.Length; i++)
@@ -1208,6 +1234,7 @@ public class AssemblyHud : MonoBehaviour
             LoadBadge(r, loads[i]);
             b.onClick.AddListener(() =>
             {
+                if (pick != null) { pick(k); RefreshTiles(); return; }   // 刷子（材質）：只是選，點車上的方塊才換
                 // 還沒有底座不能開始組裝；方向盤要先有座椅
                 if (builder.CurrentChassis == null) { Flash(GridBuilder.NoBaseMessage); return; }
                 string why = blocked != null ? blocked() : null;
@@ -1487,6 +1514,7 @@ public class AssemblyHud : MonoBehaviour
         RemoveAllInput();
 
         if (builtTab != tab) SetTab(tab);
+        UpdateBrush();
 
         // 第一次的箭頭提示：上下跳
         if (guideHint != null && guideHint.activeSelf)
@@ -1556,7 +1584,7 @@ public class AssemblyHud : MonoBehaviour
             if (kind != null) OpenKind(null);
             else { menu.BackFromAssembly(); return true; }
         }
-        // Start（G）出發、R3（R）換駕駛、View（T）基礎款
+        // Start（G）出發、R3（R）換駕駛、View（T）存檔／工具視窗
         if (GameInput.PadStartPressed) { menu.DepartFromUI(); return true; }
         if (GameInput.TestDrivePressed) { OpenSaves(); return true; }
         if (GameInput.PadDriverTogglePressed) menu.ToggleDriveFromUI();
@@ -1585,6 +1613,14 @@ public class AssemblyHud : MonoBehaviour
         bool unlocked = isPart && PlayerProgress.IsUnlocked(PartCatalog.All[tv.part]);
         // 放零件、拿零件交給 GridBuilder（格子游標）；其他項目的 A／X 在這裡處理
         builder.padCanPlace = unlocked && builder.SelectedIndex == tv.part;
+        // 刷子：選到「目前拿著的那一格」時，確定鍵交給格子游標去塗（第一次按是選這一格）
+        if (tv != null && builder.brush != GridBuilder.Brush.None && builder.brushValue >= 0)
+        {
+            bool held = builder.brush == GridBuilder.Brush.Material ? tv.choice == matPick && tv.choice >= 0
+                      : builder.brush == GridBuilder.Brush.Paint ? tv.paint >= 0 && tv.paint == paintPick
+                      : tv.sticker >= 0 && tv.sticker == stickerPick;
+            builder.padCanPlace = held;
+        }
         builder.padCanRemove = true;
         if (GameInput.PadPlacePressed && !builder.padCanPlace)
         {
@@ -1653,6 +1689,7 @@ public class AssemblyHud : MonoBehaviour
     readonly Text[] slotInfo = new Text[SaveSlotCount];
     readonly Button[] slotSave = new Button[SaveSlotCount], slotLoad = new Button[SaveSlotCount];
     Button saveClose;
+    Button toolUndo, toolRedo, toolReset;   // 存檔視窗下面一排：上一步／下一步／重置車庫（手把沒有空的按鍵，放這裡）
 
     /// <summary>目前在哪一個存檔區：委託 c{id}，自由組裝 free。</summary>
     static string SaveContext()
@@ -1717,7 +1754,7 @@ public class AssemblyHud : MonoBehaviour
     {
         string ctx = SaveContext();
         var c = TestDriveSession.CurrentCommission;
-        saveTitle.text = ctx == "free" ? "存檔（自由組裝）" : "存檔（" + c.client + " 的委託）";
+        saveTitle.text = ctx == "free" ? "存檔・工具（自由組裝）" : "存檔・工具（" + c.client + " 的委託）";
         for (int i = 0; i < SaveSlotCount; i++)
         {
             var bp = ReadSlot(ctx, i);
@@ -1742,7 +1779,7 @@ public class AssemblyHud : MonoBehaviour
     void BuildSaves()
     {
         var box = UiKit.Panel(root.transform, "SaveSlots", new Color(0.08f, 0.12f, 0.18f, 0.88f));
-        UiKit.Anchor(box.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 60f), new Vector2(560f, 400f));
+        UiKit.Anchor(box.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 60f), new Vector2(560f, 480f));
         saveRoot = box.gameObject;
         saveTitle = UiKit.Label(box.rectTransform, "Title", "存檔", 28, FontStyle.Bold, Color.white);
         UiKit.Anchor(saveTitle.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -14f), new Vector2(520f, 44f));
@@ -1765,16 +1802,36 @@ public class AssemblyHud : MonoBehaviour
         saveClose = UiKit.Button(box.rectTransform, "Close", "關閉", 22, new Color(0.35f, 0.36f, 0.40f, 0.95f));
         UiKit.Anchor((RectTransform)saveClose.transform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 14f), new Vector2(160f, 50f));
         saveClose.onClick.AddListener(CloseSaves);
+
+        // 工具：上一步／下一步（視窗不關，可以連按）、重置車庫（關掉視窗、跳確認框）
+        toolUndo = ToolBtn(box.rectTransform, "Undo", "上一步", -176f, new Color(0.55f, 0.42f, 0.16f, 0.95f));
+        toolUndo.onClick.AddListener(() => { DoUndo(); RefreshSaves(); });
+        toolRedo = ToolBtn(box.rectTransform, "Redo", "下一步", 0f, new Color(0.55f, 0.42f, 0.16f, 0.95f));
+        toolRedo.onClick.AddListener(() => { DoRedo(); RefreshSaves(); });
+        toolReset = ToolBtn(box.rectTransform, "Reset", "重置車庫", 176f, new Color(0.62f, 0.20f, 0.18f, 0.95f));
+        toolReset.onClick.AddListener(() => { CloseSaves(); OpenResetConfirm(); });
+
         // 十字鍵：上下換格、左右在「存／讀取」之間
         for (int i = 0; i < SaveSlotCount; i++)
         {
             Selectable up = i > 0 ? slotSave[i - 1] : null, upL = i > 0 ? slotLoad[i - 1] : null;
-            Selectable dn = i < SaveSlotCount - 1 ? slotSave[i + 1] : (Selectable)saveClose, dnL = i < SaveSlotCount - 1 ? slotLoad[i + 1] : (Selectable)saveClose;
+            Selectable dn = i < SaveSlotCount - 1 ? slotSave[i + 1] : (Selectable)toolUndo, dnL = i < SaveSlotCount - 1 ? slotLoad[i + 1] : (Selectable)toolRedo;
             slotSave[i].navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnRight = slotLoad[i], selectOnUp = up, selectOnDown = dn };
             slotLoad[i].navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnLeft = slotSave[i], selectOnUp = upL, selectOnDown = dnL };
         }
-        saveClose.navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnUp = slotSave[SaveSlotCount - 1] };
+        Selectable lastRow = slotSave[SaveSlotCount - 1], lastRowL = slotLoad[SaveSlotCount - 1];
+        toolUndo.navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnRight = toolRedo, selectOnLeft = toolReset, selectOnUp = lastRow, selectOnDown = saveClose };
+        toolRedo.navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnRight = toolReset, selectOnLeft = toolUndo, selectOnUp = lastRowL, selectOnDown = saveClose };
+        toolReset.navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnRight = toolUndo, selectOnLeft = toolRedo, selectOnUp = lastRowL, selectOnDown = saveClose };
+        saveClose.navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnUp = toolRedo };
         saveRoot.SetActive(false);
+    }
+
+    Button ToolBtn(RectTransform parent, string name, string label, float x, Color col)
+    {
+        var b = UiKit.Button(parent, name, label, 22, col);
+        UiKit.Anchor((RectTransform)b.transform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(x, 82f), new Vector2(160f, 54f));
+        return b;
     }
     System.Action confirmAction;   // 不是 null：確認框是別的用途（基礎款），按確定就跑這個
 
@@ -2078,7 +2135,7 @@ public class AssemblyHud : MonoBehaviour
             }
             else
             {
-                sel = tv.paint >= 0 ? builder.paint == tv.paint : builder.sticker == tv.sticker;
+                sel = tv.paint >= 0 ? !lookSticker && paintPick == tv.paint : lookSticker && stickerPick == tv.sticker;
             }
             // 選中的格子加綠框；外觀（底色是車漆顏色）用粗綠邊表示手把選到
             if (tv.sel != null && tv.sel.activeSelf != sel) tv.sel.SetActive(sel);
@@ -2184,6 +2241,7 @@ public class AssemblyHud : MonoBehaviour
                 if (info != null) parts.Add(info.def);
             }
             parts.AddRange(EquipmentCatalog.Defs(builder.equip));
+            parts.AddRange(EquipmentCatalog.MatDefs(builder.Blocks));
             var chk = OrderCheck.Evaluate(o, parts);
             if (o.musts != null)
                 for (int i = 0; i < o.musts.Length; i++)

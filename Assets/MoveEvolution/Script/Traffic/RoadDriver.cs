@@ -51,10 +51,17 @@ public class RoadDriver : MonoBehaviour
 
     public RoadRoute Route => route;
     public bool WaitingAtJunction { get; private set; }
+    /// <summary>方向燈：-1 左、0 不打、1 右（給 VehicleLights）。</summary>
+    public int TurnSignal { get; private set; }
+    /// <summary>正在等紅燈（停止線前）。</summary>
+    public bool WaitingAtRed { get; private set; }
+    /// <summary>在路口排隊（自己在停止線前等紅燈／等通行權，或緊跟著一台在排隊的車）：不算卡住。</summary>
+    public bool InSignalQueue { get; private set; }
     public float StuckTime { get; private set; }
     /// <summary>前方擋路的車（剛體）和距離：救護拖吊車用來判斷是不是被事故車擋住。</summary>
     public Rigidbody Blocker { get; private set; }
     public float Gap => gap;
+    bool oncoming;   // 擋路的是對向開過來的車
 
     IVehicleController ctrl;
     RoadRoute route;
@@ -127,6 +134,8 @@ public class RoadDriver : MonoBehaviour
     {
         if (net != null) foreach (int n in held) net.Leave(n, this);
         held.Clear();
+        heldCross.Clear();
+        StopWaitingAt(-1);
     }
 
     void FixedUpdate()
@@ -186,8 +195,9 @@ public class RoadDriver : MonoBehaviour
 
         // 4) 感測前方的車
         senseTimer -= dt;
-        if (senseTimer <= 0f) { senseTimer = senseInterval; Sense(body, v); SenseStatic(body, pos, to / dist, v); UpdateYield(pos, fwd); UpdatePass(pos, fwd); UpdateGhost(pos, fwd); }
+        if (senseTimer <= 0f) { senseTimer = senseInterval; Sense(body, v); SenseStatic(body, pos, to / dist, v); UpdateYield(pos, fwd); UpdatePass(pos, fwd); UpdateGhost(pos, fwd); UpdateTurnSignal(pos, v); }
         float g = gap, lv = leaderSpeed;
+        if (oncoming && g > 2f) g = float.MaxValue;   // 對向會車：靠右慢慢錯開（UpdateYield），不要停在原地互等
         if (wallGap < g) { g = wallGap; lv = 0f; }
 
         // 5) 路口通行權
@@ -213,10 +223,12 @@ public class RoadDriver : MonoBehaviour
         if (g < 0.8f && v < 0.5f) { throttle = 0f; brake = 1f; }
 
         // 7) 脫困：卡在牆邊/柱子/車頭歪掉，就打反方向倒車一下再走
-        bool stopped = Mathf.Abs(v) < 0.4f && !WaitingAtJunction && yieldLimitKmh < 0f;   // 讓道停下來不算卡住
+        RoadDriver leadDrv = Blocker != null ? Blocker.GetComponent<RoadDriver>() : null;
+        InSignalQueue = WaitingAtJunction || (gap < 6f && leadDrv != null && leadDrv != this && leadDrv.InSignalQueue);
+        bool stopped = Mathf.Abs(v) < 0.4f && !WaitingAtJunction && !InSignalQueue && (yieldLimitKmh < 0f || oncoming);   // 讓道、排隊等紅燈停下來不算卡住
         stuckClock = stopped || reverseTimer > 0f ? stuckClock + dt : 0f;
         if (reverseCooldown > 0f) reverseCooldown -= dt;
-        bool blockedByCar = gap < 4f;   // 前面是車就乖乖等（塞車），不倒車
+        bool blockedByCar = gap < 4f && !oncoming;   // 前面是同方向的車就乖乖等（塞車），不倒車；對向車頂住了可以倒車讓開
         if (reverseTimer <= 0f && reverseCooldown <= 0f && stuckClock > stuckBeforeReverse && !blockedByCar)
             reverseTimer = reverseTime;
         if (reverseTimer > 0f)
@@ -268,56 +280,218 @@ public class RoadDriver : MonoBehaviour
         return limit;
     }
 
-    // 路口：拿得到通行權就過，拿不到就把停止線當成前方的障礙
+    // 路口：
+    //   1. 紅燈停、黃燈來得及就停
+    //   2. 出口沒有一台車長的空位就停在停止線前，不要開進去卡在路口中間
+    //   3. 路線沒跟路口裡的車交叉、也沒有路權比自己大的車在等（台灣規則，見 RoadNetwork），就進去
+    //   拿不到就把停止線當成前方的障礙
+    readonly System.Collections.Generic.Dictionary<int, RoadRoute.Crossing> heldCross = new System.Collections.Generic.Dictionary<int, RoadRoute.Crossing>();
+    RoadNetwork.Movement curMove;
+    int curMoveEntry = int.MinValue;
+    float exitTimer, exitWait;
+    bool exitClear = true;
+    int waitingNode = -1;
+
     float JunctionGap(Vector3 pos, float v)
     {
         WaitingAtJunction = false;
+        WaitingAtRed = false;
+        float dt = Time.fixedDeltaTime;
 
-        // 已經離開的路口放掉
+        // 已經開出路口的放掉：車尾過了出口那一點就算離開（不用等到離路口中心很遠）
         for (int k = held.Count - 1; k >= 0; k--)
         {
             int n = held[k];
-            float dn = Flat(net.Node(n).p - pos);
-            RoadRoute.Crossing cx;
-            bool stillAhead = route.NextCrossing(targetIndex - 2, out cx) && cx.node == n;
-            if (!stillAhead && dn > net.Node(n).r + profile.size.z) { net.Leave(n, this); held.RemoveAt(k); }
-            else net.KeepAlive(n, this);
+            RoadRoute.Crossing hc;
+            bool gone;
+            if (heldCross.TryGetValue(n, out hc))
+            {
+                Vector3 ex = route.Point(hc.exit);
+                Vector3 dir = route.Point(hc.exit + 2) - ex; dir.y = 0f;
+                Vector3 rel = pos - ex; rel.y = 0f;
+                float along = dir.sqrMagnitude > 1e-4f ? Vector3.Dot(rel, dir.normalized) : 0f;
+                gone = along > profile.size.z * 0.5f + 0.5f || Flat(net.Node(n).p - pos) > net.Node(n).r + profile.size.z + 10f;
+            }
+            else gone = Flat(net.Node(n).p - pos) > net.Node(n).r + profile.size.z;
+            if (gone) { net.Leave(n, this); held.RemoveAt(k); heldCross.Remove(n); }
+            else if (StuckTime < 5f) net.KeepAlive(n, this);   // 卡在路口裡動不了：3 秒後自動放掉路權，別的方向才不會一直等
         }
 
         RoadRoute.Crossing c;
-        if (!route.NextCrossing(targetIndex - 2, out c)) return float.MaxValue;
-        if (held.Contains(c.node)) return float.MaxValue;
+        if (!route.NextCrossing(targetIndex - 2, out c)) { StopWaitingAt(-1); return float.MaxValue; }
+        if (held.Contains(c.node)) { StopWaitingAt(-1); return float.MaxValue; }
 
         Vector3 stop = route.Point(c.entry);
         float dStop = Flat(stop - pos) - profile.size.z * 0.5f;
         float brakeDist = v * v / (2f * profile.brake * 0.6f) + 6f;
-        if (dStop > brakeDist) { waitTimer = 0f; return float.MaxValue; }
+        if (dStop > brakeDist) { waitTimer = 0f; exitWait = 0f; StopWaitingAt(-1); return float.MaxValue; }
 
-        bool force = emergency || waitTimer > junctionPatience;
-        if (net.TryEnter(c.node, this, c.approach, force))
+        var m = MovementFor(c);
+        bool cantStop = dStop < 0.5f && v > 3f;   // 已經壓到停止線、煞不住了就直接進去
+
+        if (emergency) { Take(c, m, true); return float.MaxValue; }
+
+        // 1) 紅綠燈
+        SignalState light = TrafficSignals.StateFor(c.node, c.approach);
+        if (light != SignalState.None && cantStop) TrafficSignals.Report(c.node, c.approach, false);
+        if (light != SignalState.None && !cantStop)
         {
-            held.Add(c.node);
-            waitTimer = 0f;
-            return float.MaxValue;
+            float comfortStop = v * v / (2f * profile.brake * 0.6f);
+            bool mustStop = light == SignalState.Red || (light == SignalState.Yellow && dStop > comfortStop + 1f);
+            TrafficSignals.Report(c.node, c.approach, mustStop);
+            if (mustStop)
+            {
+                StopWaitingAt(c.node);
+                WaitingAtJunction = true;
+                WaitingAtRed = true;
+                waitTimer = 0f;                                                        // 等紅燈不算沒耐心
+                return Mathf.Max(0f, dStop);
+            }
         }
-        // 已經快壓到停止線、煞不住了就直接進去
-        if (dStop < 0.5f && v > 3f)
+
+        // 2) 出口有沒有空位（每 0.15 秒看一次）
+        exitTimer -= dt;
+        if (exitTimer <= 0f) { exitTimer = 0.15f; exitClear = ExitClear(c); }
+        if (!exitClear && !cantStop && exitWait < junctionPatience * 2f)
         {
-            net.TryEnter(c.node, this, c.approach, true);
-            held.Add(c.node);
-            return float.MaxValue;
+            StopWaitingAt(c.node);                                                     // 出口塞住的車不佔路權
+            exitWait += dt;
+            WaitingAtJunction = true;
+            return Mathf.Max(0f, dStop);
         }
+
+        // 3) 通行權
+        bool ok = light != SignalState.None ? net.TryEnterSignal(c.node, this, m) : net.TryEnter(c.node, this, m);
+        waitingNode = c.node;
+        if (!ok && (cantStop || waitTimer > junctionPatience)) { Take(c, m, true); return float.MaxValue; }
+        if (ok) { Take(c, m, false); return float.MaxValue; }
         WaitingAtJunction = true;
-        waitTimer += Time.fixedDeltaTime;
+        waitTimer += dt;
         return Mathf.Max(0f, dStop);
     }
 
+    void Take(RoadRoute.Crossing c, RoadNetwork.Movement m, bool force)
+    {
+        if (force) net.TryEnter(c.node, this, m, true);
+        if (!held.Contains(c.node)) held.Add(c.node);
+        heldCross[c.node] = c;
+        waitTimer = 0f; exitWait = 0f; waitingNode = -1;
+    }
+
+    // 不在停止線前排路權了（離開、等紅燈、出口塞住）：把自己從等候名單拿掉，免得別人白等
+    void StopWaitingAt(int node)
+    {
+        if (waitingNode >= 0 && net != null) net.StopWaiting(waitingNode, this);
+        waitingNode = -1;
+    }
+
+    RoadNetwork.Movement MovementFor(RoadRoute.Crossing c)
+    {
+        if (curMove != null && curMoveEntry == c.entry) return curMove;
+        int count = Mathf.Clamp(c.exit - c.entry + 1, 2, 40);
+        var path = new Vector2[count];
+        for (int i = 0; i < count; i++)
+        {
+            Vector3 p = route.Point(c.entry + i);
+            path[i] = new Vector2(p.x, p.z);
+        }
+        curMove = new RoadNetwork.Movement
+        {
+            approach = c.approach,
+            turn = TurnOf(c),
+            path = path,
+            halfWidth = profile.size.x * 0.5f,
+            roadHalfWidth = net.ApproachHalfWidth(c.approach),
+            inDir = net.ApproachDir(c.approach)
+        };
+        curMoveEntry = c.entry;
+        return curMove;
+    }
+
+    // 路口裡要走的路線上、和出口車道上（出路口後一台車長＋停車距離）有停住的車 → 不要進去。
+    // 路口裡停著的車（例如在別條路停止線前等的機車，剛好擋到大車轉彎的範圍）也算，不然大車開進去會跟它互卡。
+    // 同方向、在前面的車不算（那是跟車，交給跟車距離）；在動的車不算（會讓開）。
+    bool ExitClear(RoadRoute.Crossing c)
+    {
+        float need = profile.size.z + minGap + 1f;
+        Vector3 half = new Vector3(profile.size.x * 0.5f + 0.25f, profile.size.y * 0.4f, 0.9f);
+        float lift = profile.size.y * 0.5f + 0.15f;
+        float after = 0f;
+        Vector3 prev = route.Point(c.entry);
+        for (int i = c.entry + 1; i < c.exit + 20 && after < need; i++)
+        {
+            Vector3 next = route.Point(i);
+            Vector3 seg = next - prev; seg.y = 0f;
+            float len = seg.magnitude;
+            if (len < 0.05f) { prev = next; continue; }
+            Vector3 dir = seg / len;
+            Quaternion rot = Quaternion.LookRotation(dir, Vector3.up);
+            bool beyond = i > c.exit;
+            for (float s = 0f; s < len && (!beyond || after + s < need); s += 1.5f)
+            {
+                Vector3 p = prev + dir * s;
+                p.y = Mathf.Lerp(prev.y, next.y, s / len) + lift;
+                int n = Physics.OverlapBoxNonAlloc(p, half, buf, rot, ~0, QueryTriggerInteraction.Ignore);
+                for (int k = 0; k < n; k++)
+                {
+                    var orb = buf[k].attachedRigidbody;
+                    if (orb == null || orb.transform.IsChildOf(transform) || TowCargo.Is(orb.transform)) continue;
+                    if (orb.GetComponentInParent<IVehicleController>() == null) continue;            // 只看車
+                    if (beyond) { if (Vector3.Dot(orb.linearVelocity, dir) > 2f) continue; }  // 出口：在開走的車沒關係
+                    else
+                    {
+                        if (orb.linearVelocity.magnitude > 1.5f) continue;                       // 路口裡：在動的車會讓開
+                        Vector3 of = orb.transform.forward; of.y = 0f;
+                        if (of.sqrMagnitude > 1e-4f && Vector3.Dot(of.normalized, dir) > 0.7f) continue;   // 同方向的前車：跟車就好
+                    }
+                    return false;
+                }
+            }
+            if (beyond) after += len;
+            prev = next;
+        }
+        return true;
+    }
+
     static float Flat(Vector3 v) { v.y = 0f; return v.magnitude; }
+
+    // 這個路口是左轉、直行還是右轉（看進路口和出路口的方向差）
+    int TurnOf(RoadRoute.Crossing c)
+    {
+        Vector3 a = route.Point(c.entry) - route.Point(c.entry - 2);
+        Vector3 b = route.Point(c.exit + 2) - route.Point(c.exit);
+        a.y = 0f; b.y = 0f;
+        if (a.sqrMagnitude < 0.01f || b.sqrMagnitude < 0.01f) return 0;
+        float ang = Vector3.SignedAngle(a, b, Vector3.up);
+        return ang > 35f ? 1 : ang < -35f ? -1 : 0;
+    }
+
+    // 方向燈：快到要轉彎的路口（約 30 公尺或 4 秒內）到出路口為止；借道切出去打左、切回來打右；讓道往右靠打右
+    void UpdateTurnSignal(Vector3 pos, float v)
+    {
+        int sig = 0;
+        RoadRoute.Crossing c;
+        if (route.NextCrossing(targetIndex - 2, out c))
+        {
+            float d = Flat(route.Point(c.entry) - pos);
+            if (held.Contains(c.node) || d < Mathf.Max(30f, v * 4f)) sig = TurnOf(c);
+        }
+        if (Mathf.Abs(passShift - passTarget) > 0.3f) sig = passTarget > passShift ? -1 : 1;
+        else if (yieldTarget > 0.05f && Mathf.Abs(yieldShift - yieldTarget) > 0.15f) sig = 1;
+        TurnSignal = sig;
+    }
 
     // 後面有同方向的救護拖吊車開過來：往右靠、放慢，很近就停下來讓它過
     void UpdateYield(Vector3 pos, Vector3 fwd)
     {
         yieldTarget = 0f; yieldLimitKmh = -1f;
+        if (oncoming)
+        {
+            // 對向車擋在路線上（窄路會車、大車轉彎切到對向）：雙方都往右靠、慢慢錯開
+            yieldTarget = profile.size.x < 1.2f ? 0.6f : 1.4f;
+            yieldLimitKmh = 4f;
+            return;
+        }
         if (emergency) return;
         var units = RescueService.Units;
         for (int i = 0; i < units.Count; i++)
@@ -554,7 +728,7 @@ public class RoadDriver : MonoBehaviour
     // 沿路線往前掃，只把有剛體的東西（車子、方塊車）當成障礙
     void Sense(Transform body, float v)
     {
-        gap = float.MaxValue; leaderSpeed = 0f; Blocker = null;
+        gap = float.MaxValue; leaderSpeed = 0f; Blocker = null; oncoming = false;
         float range = Mathf.Min(senseRange, 8f + Mathf.Max(0f, v) * 3f);
         float step = 2f;
         Vector3 half = new Vector3(profile.size.x * 0.5f + 0.2f, profile.size.y * 0.4f, step * 0.5f + 0.1f);
@@ -590,6 +764,8 @@ public class RoadDriver : MonoBehaviour
                     gap = Mathf.Max(0f, travelled + s - 0.5f);
                     leaderSpeed = Mathf.Max(0f, Vector3.Dot(orb.linearVelocity, dir));
                     Blocker = orb;
+                    Vector3 of = orb.transform.forward; of.y = 0f;
+                    oncoming = of.sqrMagnitude > 1e-4f && Vector3.Dot(of.normalized, dir) < -0.5f && !IsWreck(orb.transform);
                     if (debugDraw) Debug.DrawLine(body.position, c, Color.red, senseInterval);
                     return;
                 }

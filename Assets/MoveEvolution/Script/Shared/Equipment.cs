@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
@@ -17,7 +17,7 @@ public class Equipment
     public int guard;     // 保險桿：0 不裝 1 防刮桿 2 防撞鋼管 3 鏟雪板 4 雷射 5 橡皮鴨鴨（GuardNames）
     public int susp;      // （舊）懸吊等級：已改成 suspType，不再使用
     public int suspType;  // 懸吊：0 家用車 1 賽道 2 越野 3 力場 4 果凍（SuspNames）
-    public int material;  // 車體材質：0 鋼板 1 木板 2 防彈裝甲 3 奈米癒合 4 果凍 5 玻璃（MatNames）。整台車的主體、薄板都用這一種
+    public int material;  // （舊）整台車的材質：藍圖版本 3 起改成每一塊主體／薄板自己的（BlueprintBlock.mat），讀舊藍圖時搬過去後歸 0
     public int secure;    // 固定 0–2：1 = 急煞時貨物不會飛出去；2 = 貨物也比較不怕震
     public bool lights, wiper, spoiler, snorkel, bumper, horn, airbag;
 
@@ -61,14 +61,14 @@ public static class EquipmentCatalog
         "轉得慢、轉不多，但很穩。（靈活 −1、穩定 +2）",
         "轉向角大、反應快，高速也轉得動；容易甩尾。（靈活 +2、穩定 −1）",
         "左右顛倒：往左打變右轉、往右打變左轉。（靈活 +1、舒適 −1）",
-        "按左／右：車頭立刻轉 90 度；按下：直接迴轉 180 度。乘客很容易被甩飛。（靈活 +3、穩定 −2、舒適 −2）",
+        "開起來跟一般方向盤一樣；搓招 ↓↘→＋攻擊鍵 從車頭發射波動拳，把擋路的車轟飛！（鍵盤 S→D＋滑鼠左鍵；手把 ↓↘→＋□／×／○）兩個攻擊鍵一起按是 OD 波動拳：打兩下！",
     };
     public static readonly float[] WheelLoad = { 0f, 1f, 1f, 0.5f, 1.5f };
-    static readonly float[] WheelAgility = { 0f, -1f, 2f, 1f, 3f };
-    static readonly float[] WheelStability = { 0f, 2f, -1f, 0f, -2f };
-    static readonly float[] WheelComfort = { 0f, 0f, 0f, -1f, -2f };
+    static readonly float[] WheelAgility = { 0f, -1f, 2f, 1f, 0f };
+    static readonly float[] WheelStability = { 0f, 2f, -1f, 0f, 0f };
+    static readonly float[] WheelComfort = { 0f, 0f, 0f, -1f, 0f };
 
-    // ── 材質（車體 》材質）：整台車的主體、薄板一起換；形狀不變，只換樣子和數值 ──
+    // ── 材質（車體 》材質）：用刷子一塊一塊塗在主體、薄板上；形狀不變，只換樣子和數值 ──
     public static readonly string[] MatNames = { "鋼板", "木板", "防彈裝甲", "奈米癒合", "果凍", "玻璃" };
     public static readonly string[] MatIntro =
     {
@@ -91,6 +91,55 @@ public static class EquipmentCatalog
     static readonly float[] MatStability = { 0f, -0.5f, 1f, 0f, -1f, 0f };
     static readonly float[] MatComfort = { 0f, 0f, 0f, 0f, 1f, 0f };
     public static int MatOf(Equipment e) { return e == null ? 0 : Mathf.Clamp(e.material, 0, MatNames.Length - 1); }
+    public static int ClampMat(int m) { return Mathf.Clamp(m, 0, MatNames.Length - 1); }
+
+    /// <summary>
+    /// 材質的性能、負荷上限（當成看不見的零件加總）。每一塊主體、薄板照自己的材質算：
+    /// 速度／穩定／舒適照「這種材質佔幾成」打折（整台都是木頭才是完整的 +0.5）；負荷上限每一塊照倍率加減。
+    /// </summary>
+    public static List<PartDef> MatDefs(IEnumerable<KeyValuePair<PartDef, int>> blocks)
+    {
+        var list = new List<PartDef>();
+        if (blocks == null) return list;
+        int total = 0;
+        var count = new int[MatNames.Length];
+        float capExtra = 0f;
+        foreach (var kv in blocks)
+        {
+            if (kv.Key == null || !kv.Key.IsBodyLike) continue;
+            int m = ClampMat(kv.Value);
+            total++; count[m]++;
+            capExtra += kv.Key.loadCapacity * (MatCapacityMul[m] - 1f);
+        }
+        if (total == 0) return list;
+        for (int m = 1; m < MatNames.Length; m++)
+        {
+            if (count[m] == 0) continue;
+            float f = (float)count[m] / total;
+            list.Add(new PartDef { type = PartType.Special, displayName = MatNames[m], speed = MatSpeed[m] * f, stability = MatStability[m] * f, comfort = MatComfort[m] * f });
+        }
+        if (capExtra != 0f) list.Add(new PartDef { type = PartType.Special, displayName = "材質", loadCapacity = capExtra });
+        return list;
+    }
+
+    public static List<PartDef> MatDefs(CarBlueprint bp)
+    {
+        var l = new List<KeyValuePair<PartDef, int>>();
+        if (bp != null) foreach (var b in bp.blocks) l.Add(new KeyValuePair<PartDef, int>(CarLibrary.FindPart(b.part), b.mat));
+        return MatDefs(l);
+    }
+
+    public static List<PartDef> MatDefs(IEnumerable<KeyValuePair<Vector3Int, GameObject>> blocks)
+    {
+        var l = new List<KeyValuePair<PartDef, int>>();
+        if (blocks != null)
+            foreach (var kv in blocks)
+            {
+                var bi = kv.Value != null ? kv.Value.GetComponent<BlockInfo>() : null;
+                if (bi != null && bi.def != null) l.Add(new KeyValuePair<PartDef, int>(bi.def, bi.mat));
+            }
+        return MatDefs(l);
+    }
 
     // ── 懸吊（配件 》懸吊）：一台車一組 ──
     public static readonly string[] SuspNames = { "家用車懸吊", "賽道懸吊", "越野懸吊", "力場懸吊", "果凍懸吊" };
@@ -217,8 +266,7 @@ public static class EquipmentCatalog
         if (gd > 0) list.Add(new PartDef { type = PartType.Special, displayName = GuardNames[gd], load = GuardLoad[gd] });
         int sp = Mathf.Clamp(e.suspType, 0, SuspNames.Length - 1);
         if (sp > 0) list.Add(new PartDef { type = PartType.Special, displayName = SuspNames[sp], stability = SuspStability[sp], comfort = SuspComfort[sp], load = SuspLoad[sp] });
-        int mt = MatOf(e);
-        if (mt > 0) list.Add(new PartDef { type = PartType.Special, displayName = MatNames[mt], speed = MatSpeed[mt], stability = MatStability[mt], comfort = MatComfort[mt] });
+        // 材質改成每一塊自己的：性能在 MatDefs 算（呼叫的地方另外加）
         if (e.secure > 0) list.Add(new PartDef { type = PartType.Special, displayName = "固定 Lv" + e.secure, load = e.secure * BigLoad[2] });
         for (int i = 0; i < SmallNames.Length; i++)
         {
@@ -228,7 +276,7 @@ public static class EquipmentCatalog
         return list;
     }
 
-    /// <summary>開車手感：方向盤決定轉角、反應、左右顛倒、街機瞬間轉向；保險桿讓車子比較耐撞。</summary>
+    /// <summary>開車手感：方向盤決定轉角、反應、左右顛倒；街機搖桿能發波動拳；保險桿讓車子比較耐撞。</summary>
     public static void ApplyToDriver(VehicleDriver d, Equipment e)
     {
         if (d == null || e == null) return;
@@ -238,7 +286,7 @@ public static class EquipmentCatalog
             case 1: d.maxSteerAngle = 20f; d.highSpeedSteerFactor = 0.5f; d.steerSpring = 90f; break;    // 卡車：轉得慢、轉不多
             case 2: d.maxSteerAngle = 36f; d.highSpeedSteerFactor = 0.55f; d.steerSpring = 320f; break;  // 賽車：轉得多、反應快
             case 3: d.maxSteerAngle = 30f; d.invertSteer = true; break;                                   // 水晶球：左右顛倒
-            case 4: d.maxSteerAngle = 28f; d.arcadeSteer = true; break;                                   // 街機搖桿：瞬間 90／180 度
+            case 4: d.maxSteerAngle = 28f; d.hadouken = true; break;                                      // 街機搖桿：波動拳
             default: d.maxSteerAngle = 28f; break;                                                         // 汽車
         }
         switch (Mathf.Clamp(e.suspType, 0, SuspNames.Length - 1))
@@ -252,7 +300,6 @@ public static class EquipmentCatalog
         else if (e.guard == 2) d.strengthMultiplier *= 1.25f;
         d.guardKind = e.guard;     // 鏟雪板、雷射、橡皮鴨鴨：撞到前面的東西有特殊效果
         d.kite = e.wing == 4;      // 風箏：開越快拉越大力
-        d.material = MatOf(e);     // 材質：主體、薄板的重量、耐撞；木板碎、果凍彈、奈米長回來
-        if (d.material == 4) d.jelly = true;   // 果凍車身：一樣 Q 彈晃動
+        // 材質：每一塊主體、薄板自己的（VehicleDriver.Build 照 BlockInfo.mat 算）
     }
 }

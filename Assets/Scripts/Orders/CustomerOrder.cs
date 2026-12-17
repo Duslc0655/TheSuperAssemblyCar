@@ -114,6 +114,7 @@ public struct OrderCheck
         {
             foreach (var b in bp.blocks) parts.Add(CarLibrary.FindPart(b.part));
             parts.AddRange(EquipmentCatalog.Defs(bp.equip));   // 固定配件也算性能
+            parts.AddRange(EquipmentCatalog.MatDefs(bp));      // 每一塊的材質
         }
         return Evaluate(o, parts);
     }

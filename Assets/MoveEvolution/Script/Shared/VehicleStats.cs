@@ -60,6 +60,7 @@ public struct VehicleStats
         {
             foreach (var b in bp.blocks) parts.Add(CarLibrary.FindPart(b.part));
             parts.AddRange(EquipmentCatalog.Defs(bp.equip));   // 固定配件也算性能、負荷
+            parts.AddRange(EquipmentCatalog.MatDefs(bp));      // 每一塊的材質
         }
         return From(parts);
     }

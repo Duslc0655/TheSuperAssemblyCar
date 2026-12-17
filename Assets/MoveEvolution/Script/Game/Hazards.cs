@@ -51,6 +51,7 @@ public abstract class Hazard : MonoBehaviour
         transform.position = pos;
         BuildMarker();
         Build();
+        HideParts();
     }
 
     protected abstract void Build();
@@ -58,8 +59,55 @@ public abstract class Hazard : MonoBehaviour
     /// <summary>NPC 駕駛在這一段要開多慢（0 = 不限）。</summary>
     public virtual float NpcLimitAt(float s) { return 0f; }
 
-    public bool Inside(float s) { return s >= sStart && s <= sEnd; }
+    public bool Inside(float s) { return s >= sStart && s <= Mathf.Min(sEnd, validUntil); }
     public bool CarInside => level != null && Inside(level.ProgressS) && level.OffRoute < halfWidth + 6f;
+    /// <summary>玩家正沿著關卡路線開（沒有繞到別條路上）。</summary>
+    public bool PlayerOnRoute => level != null && level.OffRoute < halfWidth + 6f;
+
+    // ───── 繞路也躲不掉：事件綁在「這趟行程」上，不是綁在某條路上 ─────
+    // 玩家離開路線、導航重新規劃時，LevelRunner 會把還沒開始的事件（!Locked）搬到新路線前方，
+    // 照原本的先後順序和相對距離重新鋪一次。所以事件平常藏起來，開到前方 RevealAhead 公尺內才顯示，玩家看不到它搬家。
+    public const float RevealAhead = 70f;
+    public bool Revealed { get; private set; }
+    readonly List<Renderer> hiddenParts = new List<Renderer>();
+    protected bool retired;
+    float validUntil = float.MaxValue;   // 路線改過之後，這個 s 以後已經換成別條路，事件在那之後不再生效
+    protected float ValidUntil => validUntil;
+
+    /// <summary>已經開始演（或演完）的事件不能搬走。</summary>
+    public virtual bool Locked => Entered;
+
+    /// <summary>被搬到新路線時，舊的這份收掉。</summary>
+    public virtual void Retire()
+    {
+        retired = true;
+        gameObject.SetActive(false);
+        Destroy(gameObject);
+    }
+
+    /// <summary>路線在 cutS 之後換成了別條路（只呼叫在 Locked、沒被搬走的事件上）。</summary>
+    public virtual void OnRouteChanged(float cutS)
+    {
+        validUntil = Mathf.Min(validUntil, cutS);
+    }
+
+    void HideParts()
+    {
+        foreach (var r in GetComponentsInChildren<Renderer>(true))
+        {
+            if (!r.enabled || r.GetComponentInParent<SimpleVehicle>() != null) continue;   // 前車急煞的車子本身是普通車，照常顯示
+            r.enabled = false;
+            hiddenParts.Add(r);
+        }
+    }
+
+    public void Reveal()
+    {
+        if (Revealed) return;
+        Revealed = true;
+        foreach (var r in hiddenParts) if (r != null) r.enabled = true;
+        hiddenParts.Clear();
+    }
 
     // 路面上的半透明色塊：小地圖上也看得到
     void BuildMarker()
@@ -81,10 +129,11 @@ public abstract class Hazard : MonoBehaviour
 
     protected virtual void Update()
     {
-        if (level == null || level.Finished) return;
+        if (retired || level == null || level.Finished) return;
+        if (!Revealed && PlayerOnRoute && level.ProgressS > sStart - RevealAhead && level.ProgressS <= sEnd) Reveal();
         if (CarInside)
         {
-            if (!Entered) { Entered = true; OnEnter(); }
+            if (!Entered) { Entered = true; Reveal(); OnEnter(); }
             SecondsInside += Time.deltaTime;
             var m = level.Monitor;
             if (m != null)
@@ -147,6 +196,7 @@ public class BumpsHazard : Hazard
         Vector3 fwd = rb.transform.forward;
         foreach (float l in lines)
         {
+            if (l > ValidUntil) break;   // 路線改過，後面那段已經是別條路
             if (lastFront < l && sF >= l) Kick(rb, rb.worldCenterOfMass + fwd * half, v);
             if (lastRear < l && sR >= l) Kick(rb, rb.worldCenterOfMass - fwd * half, v);
         }
@@ -166,11 +216,17 @@ public class KidHazard : Hazard
 {
     public override string Title => "學區：小孩可能衝出來";
     public override Color MarkerColor => new Color(1f, 0.9f, 0.1f, 0.45f);
+    public override bool Locked => Entered || phase != 0;
 
     GameObject kid;
     Rigidbody kidRb;
     float sKid;
-    int phase;        // 0 等待、1 衝出、2 嚇到停住、3 走掉
+    int phase;        // 0 等待、1 衝出、2 嚇到停住、3 走掉、4 被撞飛（物理）、5 反擊演出中
+
+    /// <summary>撞到小孩時觸發「小孩反擊」彩蛋的機率。</summary>
+    public const float CounterChance = 1f / 3f;
+    /// <summary>測試用：1 = 每次都反擊、0 = 每次都撞飛、-1 = 照機率。</summary>
+    public static int ForceCounter = -1;
     float timer;
     Vector3 from, stopAt, to;
 
@@ -203,7 +259,7 @@ public class KidHazard : Hazard
         {
             // 依車速決定什麼時候衝出：留給駕駛大約 2.2 秒反應＋煞車
             float trigger = Mathf.Max(14f, v * 2.2f);
-            if (level.ProgressS > sKid - trigger && level.ProgressS < sKid)
+            if (PlayerOnRoute && level.ProgressS > sKid - trigger && level.ProgressS < sKid)
             {
                 Spawn();
                 phase = 1;
@@ -217,7 +273,7 @@ public class KidHazard : Hazard
 
     void FixedUpdate()
     {
-        if (kidRb == null) return;
+        if (kidRb == null || phase >= 4) return;
         Vector3 p = kidRb.position;
         Vector3 target = phase == 1 ? stopAt : to;
         if (phase == 2)
@@ -249,20 +305,58 @@ public class KidHazard : Hazard
         kidRb.interpolation = RigidbodyInterpolation.Interpolate;
         var hit = kid.AddComponent<KidHit>();
         hit.level = level;
+        hit.hazard = this;
         // 書包
         LevelFx.Prim(PrimitiveType.Cube, kid.transform, kid.transform.position + Vector3.up * 0.1f - right * 0.2f,
                      new Vector3(0.3f, 0.35f, 0.2f), new Color(0.9f, 0.2f, 0.2f));
+    }
+
+    /// <summary>
+    /// 玩家的車撞到小孩：
+    ///   2/3：小孩變成物理物件，被車子撞飛（照撞擊時的車速往前上方飛、亂轉）
+    ///   1/3：小孩反擊彩蛋（KidCounter）——小孩站著不動，一拳把車子打爛
+    /// </summary>
+    public void OnPlayerHit(Collision c)
+    {
+        if (phase >= 4 || kidRb == null || level == null || level.Finished || level.HoldFinish) return;
+        float kmh = level.Monitor != null ? Mathf.Abs(level.Monitor.Speed) * 3.6f : 0f;
+        bool counter = ForceCounter >= 0 ? ForceCounter == 1 : Random.value < CounterChance;
+        if (counter)
+        {
+            phase = 5;
+            KidCounter.Play(level, kid.transform, "車速 " + kmh.ToString("0") + " km/h 撞上小孩……結果車子被小孩一拳打爛");
+            return;
+        }
+        phase = 4;
+        Launch();
+        level.Finish(false, FailKind.HitPedestrian, "車速 " + kmh.ToString("0") + " km/h 時撞到衝出來的小孩");
+    }
+
+    // 撞飛：照車子的速度往前（＋往上）噴，車速越快飛越高
+    void Launch()
+    {
+        var body = level.Car != null ? level.Car.MainBody : null;
+        Vector3 v = body != null ? body.linearVelocity : Vector3.zero;
+        float sp = v.magnitude;
+        kidRb.isKinematic = false;
+        kidRb.useGravity = true;
+        kidRb.mass = 25f;
+        kidRb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+        kidRb.linearVelocity = v * 1.25f + Vector3.up * (2.5f + sp * 0.35f);
+        kidRb.angularVelocity = Random.insideUnitSphere * (4f + sp * 0.6f);
     }
 }
 
 public class KidHit : MonoBehaviour
 {
     public LevelRunner level;
+    public KidHazard hazard;
     void OnCollisionEnter(Collision c)
     {
         if (level == null || level.Finished) return;
-        if (level.IsPlayerCar(c.collider))
-            level.Finish(false, FailKind.HitPedestrian, "車速 " + (level.Monitor != null ? (level.Monitor.Speed * 3.6f).ToString("0") : "?") + " km/h 時撞到衝出來的小孩");
+        if (!level.IsPlayerCar(c.collider)) return;
+        if (hazard != null) hazard.OnPlayerHit(c);
+        else level.Finish(false, FailKind.HitPedestrian, "撞到衝出來的小孩");
     }
 }
 
@@ -366,6 +460,7 @@ public class BarrelHazard : Hazard
 {
     public override string Title => "前方卡車掉落瓦斯桶";
     public override Color MarkerColor => new Color(1f, 0.3f, 0.2f, 0.45f);
+    public override bool Locked => Entered || dropped;
     bool dropped;
     float sDrop;
     readonly List<GameObject> barrels = new List<GameObject>();
@@ -384,7 +479,7 @@ public class BarrelHazard : Hazard
     {
         base.Update();
         if (dropped || level == null || level.Finished) return;
-        if (level.ProgressS > sDrop - 30f && level.ProgressS < sDrop)
+        if (PlayerOnRoute && level.ProgressS > sDrop - 30f && level.ProgressS < sDrop)
         {
             dropped = true;
             Drop();
@@ -436,6 +531,26 @@ public class SuddenStopHazard : Hazard
     public override string Title => "上班車潮：前車急煞";
     public override Color MarkerColor => new Color(1f, 0.5f, 0.6f, 0.45f);
 
+    bool spent;   // 已經對玩家演過（或被超車、不用演了）
+    public override bool Locked => Entered || spent || phase == Phase.Braking;
+
+    // 被搬到新路線時：前車不要憑空消失，放它變成普通 NPC 開走；路面標記收掉
+    public override void Retire()
+    {
+        if (lead == null) { base.Retire(); return; }
+        retired = true;
+        lead.transform.SetParent(level.transform, true);   // 前車脫離這個物件，之後這個物件收掉也不會連帶刪車
+        foreach (Transform c in transform) Destroy(c.gameObject);
+        BecomeNormal();
+    }
+
+    public override void OnRouteChanged(float cutS)
+    {
+        base.OnRouteChanged(cutS);
+        RebuildCum();
+        leadIdx = Mathf.Clamp(leadIdx, 0, Mathf.Max(0, cum.Count - 2));
+    }
+
     // 想調手感就改這幾個
     const float RunUp = 45f;          // 前車停在急煞點前多遠的地方等
     const float StartGap = 40f;       // 玩家在前車後方多近，前車開始往前開
@@ -458,6 +573,12 @@ public class SuddenStopHazard : Hazard
     protected override void Build()
     {
         sBrake = (sStart + sEnd) * 0.5f;
+        RebuildCum();
+        PlaceLead();
+    }
+
+    void RebuildCum()
+    {
         var pl = level.planned;
         cum.Clear();
         cum.Add(0f);
@@ -466,7 +587,6 @@ public class SuddenStopHazard : Hazard
             Vector3 d = pl[i] - pl[i - 1]; d.y = 0f;
             cum.Add(cum[i - 1] + d.magnitude);
         }
-        PlaceLead();
     }
 
     public override float NpcLimitAt(float s)
@@ -537,6 +657,13 @@ public class SuddenStopHazard : Hazard
     // ───── 每格 ─────
     protected override void Update()
     {
+        if (retired)
+        {
+            // 搬走後只剩前車在當普通 NPC：照普通 NPC 的規則清掉，清完這個物件也收掉
+            if (lead != null && level != null) CleanupWhenDone();
+            if (lead == null) Destroy(gameObject);
+            return;
+        }
         base.Update();
         if (lead == null || level == null) return;
         timer += Time.deltaTime;
@@ -592,6 +719,7 @@ public class SuddenStopHazard : Hazard
     // 演完（或不用演了）就變成普通 NPC：照一般速限開，到路口隨機選路
     void BecomeNormal()
     {
+        spent = true;
         phase = Phase.Normal;
         timer = 0f;
         if (leadDriver == null) return;

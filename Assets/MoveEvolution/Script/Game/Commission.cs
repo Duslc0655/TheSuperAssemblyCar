@@ -59,6 +59,7 @@ public class Commission
     public string bodyNote;        // 身體條件與脆弱指標
     public string destinationName;
     public Vector3 destination;    // 終點附近的位置（會找最近的路口）
+    public bool exactDestination;  // true：終點就是 destination 這個點（例如某棟房子門口的路上），不吸到路口
     public int requiredReputation; // 口碑達到才會接到這個委託（客源）
     public List<PassengerSpec> passengers = new List<PassengerSpec>();
     public List<CargoSpec> cargo = new List<CargoSpec>();
@@ -175,7 +176,7 @@ public static class CommissionBook
             id = 1, client = "林阿嬤", identity = "住宅區的老鎮民，每天買菜", purpose = "買菜順便接孫子放學",
             quote = "今天預報說兩點半下雨，三點路面會淹。阿弟啊，車子要好坐，雞蛋不能破，孫子不能濕。",
             bodyNote = "高齡，腰椎不好，坑洞路很不舒服；孫子比較耐震，但急煞會嚇到。",
-            destinationName = "住宅區（東）阿嬤家", destination = new Vector3(59f, 5f, 13f),
+            destinationName = "住宅區（東）阿嬤家", destination = new Vector3(62.0f, 5.47f, 43.1f), exactDestination = true,   // 路口往北約 31 m、東側那棟房子（Bldg_House_hs2）門前的路上
             requiredReputation = 0,
             vehicleClass = VehicleClass.Car, maxBody = 19,
             musts = new[] { new StatReq(StatId.Capacity, 3) },

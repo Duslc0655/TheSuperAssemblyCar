@@ -253,7 +253,7 @@ public class CityTestDrive : MonoBehaviour
 
     /// <summary>
     /// 回車廠。接委託時（還沒過關）要先確認：消耗 1 個齒輪，失敗過一次就是免費（0 個）。
-    /// 確認框開著時遊戲暫停。齒輪用完 → 這張委託從頭開始。
+    /// 確認框開著時遊戲暫停。齒輪用完不懲罰（只是拿不到齒輪挑戰獎勵）。
     /// </summary>
     void Back()
     {
@@ -264,9 +264,8 @@ public class CityTestDrive : MonoBehaviour
         returnConfirm = GearUi.Confirm(canvas.transform, PlayerProgress.Gears(c.id), PlayerProgress.ReturnCost(c.id), () =>
         {
             Unpause();
-            int left = PlayerProgress.SpendReturn(c.id);
-            if (left <= 0) TestDriveSession.RestartCommission();
-            else TestDriveSession.BackToFactory();
+            PlayerProgress.SpendReturn(c.id);
+            TestDriveSession.BackToFactory();
         }, () => { returnConfirm = null; Unpause(); });
     }
 

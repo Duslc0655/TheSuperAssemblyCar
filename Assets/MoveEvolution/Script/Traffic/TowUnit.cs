@@ -34,10 +34,7 @@ public class TowUnit : MonoBehaviour
     float bestDist = float.MaxValue, rising;
     float bedStack = 0.02f;
 
-    readonly List<Material> redLights = new List<Material>(), amberLights = new List<Material>();
-    readonly List<Color> redBase = new List<Color>(), amberBase = new List<Color>();
-    float blink;
-    bool blinkOn;
+    VehicleLights lights;   // 警示燈（紅黃交替閃＋紅色點光源）交給 VehicleLights
 
     public void Begin(RescueService s, SimpleVehicle c, RescueService.Incident i)
     {
@@ -47,7 +44,9 @@ public class TowUnit : MonoBehaviour
         door = FindDeep(transform, "Tow_CrewDoor");
         if (bed == null) { bed = new GameObject("Tow_BedAnchor").transform; bed.SetParent(transform, false); bed.localPosition = new Vector3(0f, -0.4f, -2.4f); }
         if (door == null) { door = new GameObject("Tow_CrewDoor").transform; door.SetParent(transform, false); door.localPosition = new Vector3(1.3f, -1.6f, 1f); }
-        CollectLights();
+        lights = GetComponent<VehicleLights>();
+        if (lights == null) lights = gameObject.AddComponent<VehicleLights>();
+        lights.beacons = true;
 
         drv = gameObject.AddComponent<RoadDriver>();
         drv.enabled = false;
@@ -322,30 +321,10 @@ public class TowUnit : MonoBehaviour
 
     // ───────── 警示燈 ─────────
 
-    void CollectLights()
-    {
-        foreach (var r in GetComponentsInChildren<Renderer>())
-        {
-            if (!r.name.Contains("Body")) continue;
-            foreach (var m in r.materials)
-            {
-                if (m == null || !m.name.Contains("Indicator")) continue;
-                Color e = m.HasProperty("_EmissionColor") ? m.GetColor("_EmissionColor") : Color.white;
-                m.EnableKeyword("_EMISSION");
-                if (m.name.Contains("IndicatorRed")) { redLights.Add(m); redBase.Add(e * 2.2f); }
-                else { amberLights.Add(m); amberBase.Add(e * 1.8f); }
-            }
-        }
-    }
-
     void Update()
     {
-        blink -= Time.deltaTime;
-        if (blink > 0f) return;
-        blink = 0.22f;
-        blinkOn = !blinkOn;
-        for (int i = 0; i < redLights.Count; i++) redLights[i].SetColor("_EmissionColor", blinkOn ? redBase[i] : redBase[i] * 0.05f);
-        for (int i = 0; i < amberLights.Count; i++) amberLights[i].SetColor("_EmissionColor", !blinkOn ? amberBase[i] : amberBase[i] * 0.05f);
+        // 出勤中（出車庫 → 到現場 → 作業 → 回程）一直閃，收工才關
+        if (lights != null) lights.beacons = st != St.Done;
     }
 
     // ───────── 場復 ─────────

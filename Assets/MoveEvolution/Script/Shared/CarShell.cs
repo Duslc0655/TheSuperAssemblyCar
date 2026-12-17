@@ -115,7 +115,7 @@ public static class CarShell
         if (!HasTwoWheelChassis(blocks) && PartFactory.UseModels) Gear(blocks, cellSize);   // 懸吊、方向盤跟著選的配件換
         if (!on) { Recapture(blocks); return; }
         EnsureMaterials();
-        paintMat = PaintFor(EquipmentCatalog.MatOf(eq));   // 材質：車殼換成木板、裝甲、奈米、果凍、玻璃的樣子
+        paintMat = PaintFor(MostCommonMat(blocks));   // 尾翼等跟車身同色的配件：用車上最多的那種材質；車殼本身照每一塊自己的材質
 
         // ── 每一格被誰佔住（主體、輪胎 2×2×2，薄板 2×2×1）──
         var occ = new Dictionary<Vector3Int, GameObject>();
@@ -214,7 +214,7 @@ public static class CarShell
             }
             else mesh = BuildMesh(e);
             OwnedMesh.Assign(shell.gameObject, mesh);   // 網格跟著物件一起刪，不然每次重畫都會留下舊網格
-            shell.gameObject.AddComponent<MeshRenderer>().sharedMaterial = paintMat;
+            shell.gameObject.AddComponent<MeshRenderer>().sharedMaterial = PaintFor(MatOfBlock(go));   // 每一塊自己的材質
 
             if (isCabin)
             {
@@ -259,7 +259,7 @@ public static class CarShell
         Baskets(blocks, occ, cellSize);
         EquipmentLooks(bodies, cabin, colTop, frontLamp, cellObj);
         SeatWindshields(blocks, occ, cellSize);
-        if (paintMat.mainTexture != null) BoxUVs(blocks);   // 木紋、裝甲板、奈米紋路要有貼圖座標
+        BoxUVs(blocks);   // 木紋、裝甲板、奈米紋路要有貼圖座標（沒貼圖的材質會跳過）
         Recapture(blocks);
     }
 
@@ -324,6 +324,32 @@ public static class CarShell
     // ───── 材質（車體 》材質）：車殼的車漆材質換成各種材質的版本（名字都有 Paint，車漆照樣塗得上去）─────
     static Material steelPaint;
     static Material[] matPaints;
+
+    static int MatOfBlock(GameObject g)
+    {
+        var bi = g != null ? g.GetComponent<BlockInfo>() : null;
+        return bi != null ? EquipmentCatalog.ClampMat(bi.mat) : 0;
+    }
+
+    static int MostCommonMat(Dictionary<Vector3Int, GameObject> blocks)
+    {
+        var n = new int[EquipmentCatalog.MatNames.Length];
+        foreach (var kv in blocks)
+        {
+            var bi = kv.Value != null ? kv.Value.GetComponent<BlockInfo>() : null;
+            if (bi != null && bi.def != null && bi.def.IsBodyLike) n[EquipmentCatalog.ClampMat(bi.mat)]++;
+        }
+        int best = 0;
+        for (int i = 1; i < n.Length; i++) if (n[i] > n[best]) best = i;
+        return best;
+    }
+
+    static bool IsMatPaint(Material m)
+    {
+        if (m == steelPaint) return true;
+        if (matPaints != null) foreach (var x in matPaints) if (x == m) return true;
+        return false;
+    }
 
     static Material PaintFor(int m)
     {
@@ -422,7 +448,8 @@ public static class CarShell
             if (kv.Value == null) continue;
             foreach (var mr in kv.Value.GetComponentsInChildren<MeshRenderer>(true))
             {
-                if (mr.sharedMaterial != paintMat || mr.GetComponent<OwnedMesh>() == null) continue;   // 只改車殼自己的網格（內建方塊網格是共用的，不能改）
+                var sm = mr.sharedMaterial;
+                if (sm == null || sm.mainTexture == null || !IsMatPaint(sm) || mr.GetComponent<OwnedMesh>() == null) continue;   // 只改車殼自己的網格（內建方塊網格是共用的，不能改）
                 var mf = mr.GetComponent<MeshFilter>();
                 if (mf == null || mf.sharedMesh == null || !mf.sharedMesh.isReadable) continue;
                 var mesh = mf.sharedMesh;
@@ -695,7 +722,7 @@ public static class CarShell
             g.transform.SetParent(hs, false);
             g.transform.localPosition = new Vector3(0f, d.y, d.z);
             OwnedMesh.Assign(g, ArcMesh(Mathf.Min(xin, xout), Mathf.Max(xin, xout), R, 0.12f, 12f, 168f));
-            g.AddComponent<MeshRenderer>().sharedMaterial = paintMat;
+            g.AddComponent<MeshRenderer>().sharedMaterial = PaintFor(MatOfBlock(host));   // 輪拱跟著那一塊的材質
         }
     }
 

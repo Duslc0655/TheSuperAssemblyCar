@@ -1,9 +1,9 @@
-using System;
+﻿using System;
 using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>
-/// 齒輪（每張委託 3 次機會）的畫面：
+/// 齒輪挑戰（每張委託 3 個齒輪，用完前過關有額外點數；用完不懲罰）的畫面：
 ///   Row         一排齒輪圖示（剩下的是金色會慢慢轉，用掉的變灰）
 ///   FailPage    任務失敗後、診斷表單前面的那一頁：齒輪 −1
 ///   Confirm     回車廠前的確認：「要消耗 1（或 0）個齒輪返回車廠嗎？」＋剩下的齒輪
@@ -97,8 +97,8 @@ public static class GearUi
         return b;
     }
 
-    /// <summary>失敗後、診斷表單前的齒輪頁。齒輪用完時只有「回車廠」（齒輪補滿，車子和存檔留著）。</summary>
-    public static GameObject FailPage(Transform canvas, int left, Action onContinue, Action onRestart)
+    /// <summary>失敗後、診斷表單前的齒輪頁。齒輪用完不懲罰：一樣看診斷、繼續玩，只是沒有挑戰獎勵。</summary>
+    public static GameObject FailPage(Transform canvas, int left, bool broke, Action onContinue)
     {
         var top = UiKit.NewCanvas("GearPageCanvas", 200);   // 自己一張最上層的畫布，不會被別的面板蓋住
         // 不掛在別的畫布底下（子畫布的排序會被忽略）；換場景時跟著消失
@@ -106,23 +106,16 @@ public static class GearUi
         UiKit.Stretch(dim.rectTransform);
         var box = UiKit.Panel(dim.transform, "Box", new Color(0.08f, 0.12f, 0.18f, 0.92f));
         UiKit.Anchor(box.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(640f, 420f));
-        Label(box.transform, "任務失敗　齒輪 −1", 40, new Color(1f, 0.55f, 0.45f), new Vector2(0f, -26f), new Vector2(600f, 56f));
-        var row = Row(box.transform, left, 110f, 0, left > 0 ? left : -1);   // 用完了：全部灰的就好
+        Label(box.transform, left > 0 ? "任務失敗　齒輪 −1" : broke ? "任務失敗　齒輪挑戰結束" : "任務失敗", 40, new Color(1f, 0.55f, 0.45f), new Vector2(0f, -26f), new Vector2(600f, 56f));
+        var row = Row(box.transform, left, 110f, 0, broke ? left : -1);   // 剛剛壞掉的是第 left 顆；早就用完了就不播
         row.anchorMin = row.anchorMax = new Vector2(0.5f, 0.5f);
         row.anchoredPosition = new Vector2(0f, 30f);
-        Button main;
-        if (left > 0)
-        {
-            Label(box.transform, "剩下 " + left + " 個齒輪。\n失敗送你一次「免費回車廠」，回去改車吧！", 24, Color.white, new Vector2(0f, -250f), new Vector2(600f, 70f));
-            main = Btn(box.transform, "看診斷", new Color(0.75f, 0.2f, 0.16f, 1f), new Vector2(0f, 22f), new Vector2(240f, 64f), 28);
-            main.onClick.AddListener(() => { UnityEngine.Object.Destroy(top.gameObject); onContinue?.Invoke(); });
-        }
-        else
-        {
-            Label(box.transform, "齒輪用完了！齒輪補滿、回車廠重新來過\n（車子和存檔都會留著）", 24, Color.white, new Vector2(0f, -250f), new Vector2(600f, 70f));
-            main = Btn(box.transform, "回車廠", new Color(0.13f, 0.45f, 0.26f, 1f), new Vector2(0f, 22f), new Vector2(240f, 64f), 28);
-            main.onClick.AddListener(() => onRestart?.Invoke());
-        }
+        string msg = left > 0
+            ? "剩下 " + left + " 個齒輪，用完前過關就有挑戰獎勵 +" + PlayerProgress.ChallengeBonus + " 點！\n失敗送你一次「免費回車廠」，回去改車吧！"
+            : "齒輪用完了，這次拿不到挑戰獎勵。\n不過還是可以繼續挑戰，過關照樣拿點數！";
+        Label(box.transform, msg, 24, Color.white, new Vector2(0f, -250f), new Vector2(620f, 70f));
+        var main = Btn(box.transform, "看診斷", new Color(0.75f, 0.2f, 0.16f, 1f), new Vector2(0f, 22f), new Vector2(240f, 64f), 28);
+        main.onClick.AddListener(() => { UnityEngine.Object.Destroy(top.gameObject); onContinue?.Invoke(); });
         main.navigation = new Navigation { mode = Navigation.Mode.None };
         GamepadNav.Focus(main.gameObject);
         return top.gameObject;
@@ -137,13 +130,15 @@ public static class GearUi
         // 不掛在別的畫布底下（子畫布的排序會被忽略）；換場景時跟著消失
         var box = UiKit.Panel(top.transform, "ConfirmReturn", new Color(0.08f, 0.12f, 0.18f, 0.80f));
         UiKit.Anchor(box.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 40f), new Vector2(480f, 250f));
-        string msg = cost > 0 ? "要消耗 1 個齒輪返回車廠嗎？" : "這次免費（失敗送的），要消耗 0 個齒輪返回車廠嗎？";
+        string msg = left <= 0 ? "要返回車廠嗎？" : cost > 0 ? "要消耗 1 個齒輪返回車廠嗎？" : "這次免費（失敗送的），要消耗 0 個齒輪返回車廠嗎？";
         Label(box.transform, msg, 22, Color.white, new Vector2(0f, -14f), new Vector2(460f, 56f));
         bool usedUp = left - cost <= 0;
         var row = usedUp ? Row(box.transform, 0, 52f) : Row(box.transform, left, 52f, cost);   // 這次會用完：全部灰的，不畫紅色
         row.anchorMin = row.anchorMax = new Vector2(0.5f, 1f);
         row.anchoredPosition = new Vector2(0f, -104f);
-        string after = cost > 0 && left - cost <= 0 ? "（用完了：齒輪補滿、重新來過，車子和存檔留著）" : "剩 " + (left - cost) + " 個齒輪";
+        string after = left <= 0 ? "齒輪已用完：不再扣，也沒有挑戰獎勵"
+                     : cost > 0 && left - cost <= 0 ? "齒輪會用完：之後過關就沒有挑戰獎勵 +" + PlayerProgress.ChallengeBonus
+                     : "剩 " + (left - cost) + " 個齒輪";
         Label(box.transform, after, 18, new Color(1f, 0.85f, 0.5f), new Vector2(0f, -140f), new Vector2(460f, 28f));
         var ok = Btn(box.transform, "確定", new Color(0.62f, 0.20f, 0.18f, 0.9f), new Vector2(-85f, 16f), new Vector2(150f, 54f), 24);
         var cancel = Btn(box.transform, "取消", new Color(0.35f, 0.36f, 0.40f, 0.9f), new Vector2(85f, 16f), new Vector2(150f, 54f), 24);

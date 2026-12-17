@@ -1,18 +1,21 @@
-﻿using UnityEngine;
+using UnityEngine;
 using UnityEngine.InputSystem;
 
 /// <summary>
 /// 鍵鼠＋手把共用的按鍵查詢。所有「按了什麼」都從這裡問，新增手把對應只要改這一個檔案。
 /// 配置原則（參考魔物獵人）：左手 = 選擇／切換（LB／RB 換分頁、十字鍵選項目、左搖桿移動），右手 = 動作（A／B／X／Y、RT）。
 ///
-/// 手把（Xbox 名稱；PS：A=×、B=○、X=□、Y=△、LB/RB=L1/R1、LT/RT=L2/R2、View=Share、Start=Options）
-///   開車：RT 油門　LT 煞車／倒車　左搖桿 轉向　A 手煞車　B 煞車　右搖桿 視角　十字↑↓ 拉近拉遠　R3 鏡頭遠近
-///   車廠拼裝：LB／RB 換分頁（車體／配件／配備）　十字鍵 四方向選　A 打開種類　B 回上一層（種類 → 離開組裝）
+/// 手把（Xbox 名稱；PS：A=×、B=○、X=□、Y=△、LB/RB=L1/R1、LT/RT=L2/R2、View=Share/Create、Start=Options）
+///   開車（城市實測、車廠試開）：RT 油門　LT 煞車／倒車（還在往前衝是煞車，停下來才倒車）　左搖桿 轉向
+///             B 煞車　A 手煞車　右搖桿 視角　十字↑↓ 按住拉近拉遠　R3 鏡頭遠近（近／中／遠）
+///   車廠拼裝：LB／RB 換分頁（車體／配件／配備）　十字←→ 選上一個／下一個　十字↑↓ 按住拉近拉遠
 ///             左搖桿 移動格子游標　LT／RT 游標下／上一層　右搖桿 視角
-///             A 放置／套用　X 拿掉　Y 轉向
-///             View 試駕　Start 出發實測（GO）　R3 切換駕駛（玩家／NPC）　L3 面板 收起／預設／展開
+///             A 確定（放置／打開種類）　B 回上一層（零件 → 種類 → 離開組裝）
+///             X 短按拆一塊、長按全拆這一類　Y 轉向（平放 → 前後立 → 左右立）
+///             View 存檔・工具視窗（存檔 3 格、上一步、下一步、重置車庫）　Start 出發實測（GO）
+///             R3 切換駕駛（玩家／NPC）　L3 面板 收起／預設／展開
 ///   選單（所有畫面）：十字鍵／左搖桿 移動、A 確定、B 返回（滑鼠：左鍵確定、右鍵返回）
-///   城市：Y 重來　View 切換駕駛模式　Start 回車廠（出車廠過場時：跳過）
+///   城市：Y 重來　View 切換駕駛模式　Start 回車廠（出車廠過場時：跳過）　A 跳過失敗慢動作
 /// </summary>
 public static class GameInput
 {
@@ -121,6 +124,7 @@ public static class GameInput
     // 每個手把動作都有對應的鍵鼠按鍵（手把 ／ 鍵盤）：
     //   LB／RB = 1／3　LT／RT = Z／C　A = 空白鍵（滑鼠左鍵、Enter）　B = Esc　X = 滑鼠右鍵（E）　Y = Q
     //   十字鍵 = 方向鍵　左搖桿 = WASD　L3 = Tab　R3 = R　View = T　Start = G
+    /// <summary>View／T：打開存檔・工具視窗（名稱沿用以前的「試駕」）。</summary>
     public static bool TestDrivePressed => (!Typing && KDown(Key.T)) || PadDown(p => p.selectButton);
     public static bool GuidePressed => false;   // 操作說明（?）已經拿掉
     /// <summary>L3／Tab：車廠下方面板 收起／預設／展開。</summary>

@@ -34,13 +34,14 @@ public static class VehicleFactory
             GameObject go = PartFactory.Create(def, cellSize, size);
             go.transform.SetParent(root.transform, false);
             go.GetComponent<BlockInfo>().rot = rot;
+            go.GetComponent<BlockInfo>().SetLook(b);   // 這一塊的材質、車漆、貼紙
             go.transform.localPosition =
                 (new Vector3(cell.x, cell.y, cell.z) + new Vector3(size.x, size.y, size.z) * 0.5f) * cellSize - footprintCenter;
             go.name = def.displayName + " " + cell.x + "," + cell.y + "," + cell.z;
             blocks[cell] = go;
         }
 
-        CarDecor.Apply(blocks, bp.paint, bp.sticker, cellSize, bp.equip);   // 車漆、貼紙、配備外觀（只影響外觀）
+        CarDecor.Apply(blocks, cellSize, bp.equip);   // 車漆、貼紙、材質、配備外觀
 
         VehicleDriver driver = root.AddComponent<VehicleDriver>();
         EquipmentCatalog.ApplyToDriver(driver, bp.equip);   // 操縱等級、保險桿

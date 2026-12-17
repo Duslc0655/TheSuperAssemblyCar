@@ -9,6 +9,9 @@ public class BlueprintBlock
     public int x, y, z;
     public string part;     // PartType 的名字，例如 "Body"、"Wheel"
     public int rx, ry, rz;  // 旋轉角度（90 的倍數；只有車身零件會轉，舊藍圖沒有這欄 = 0）
+    public int mat;         // 材質（EquipmentCatalog.MatNames，0 鋼板）：只有主體、薄板有
+    public int paint;       // 車漆（CarDecor.Paints，0 原色）
+    public int[] stk;       // 六個面的貼紙（BlockInfo.stickers；沒貼可以是 null）
 
     public Quaternion Rotation => Quaternion.Euler(rx, ry, rz);
 
@@ -28,6 +31,17 @@ public class BlueprintBlock
     }
 
     public Vector3Int Anchor => new Vector3Int(x, y, z);
+
+    /// <summary>連外觀、材質一起記下來。</summary>
+    public static BlueprintBlock From(Vector3Int cell, BlockInfo info)
+    {
+        var b = From(cell, info.def, info.rot);
+        b.mat = info.mat; b.paint = info.paint;
+        bool any = false;
+        if (info.stickers != null) foreach (var s in info.stickers) if (s > 0) any = true;
+        if (any) b.stk = (int[])info.stickers.Clone();
+        return b;
+    }
 }
 
 [Serializable]
@@ -36,9 +50,10 @@ public class CarBlueprint
     public string name = "NewCar";
     public int version = CurrentVersion;
     // 版本 2：半格網格（主體、輪胎 2×2×2，薄板 2×2×1，其他配件 1×1×1）。讀到舊版會自動換算
-    public const int CurrentVersion = 2;
-    public int paint;       // 車漆（CarDecor.Paints 的編號，0 = 原色）
-    public int sticker;     // 貼紙（CarDecor.Stickers 的編號，0 = 不貼）
+    // 版本 3：材質、車漆、貼紙改成每一塊自己的（BlueprintBlock.mat / paint / stk）
+    public const int CurrentVersion = 3;
+    public int paint;       // （舊）整台車的車漆：版本 3 起搬到每一塊，這裡讀完就歸 0
+    public int sticker;     // （舊）整台車的貼紙：版本 3 起改成貼在每一塊的面上，舊的自動貼紙不再使用
     public List<BlueprintBlock> blocks = new List<BlueprintBlock>();
     public Equipment equip = new Equipment();   // 固定配件（操縱、懸吊、固定的等級，大燈、雨刷……）
 
@@ -46,6 +61,28 @@ public class CarBlueprint
     public void Upgrade()
     {
         if (version >= CurrentVersion) return;
+        if (version < 2) UpgradeGrid();
+        if (version < 3) UpgradeLook();
+        version = CurrentVersion;
+    }
+
+    /// <summary>版本 3：整台車的材質、車漆搬到每一塊主體／薄板上（舊的自動貼紙拿掉）。</summary>
+    void UpgradeLook()
+    {
+        int m = equip != null ? equip.material : 0;
+        foreach (var b in blocks)
+        {
+            var d = CarLibrary.FindPart(b.part);
+            if (d == null || !d.IsBodyLike) continue;
+            if (b.mat == 0) b.mat = m;
+            if (b.paint == 0) b.paint = paint;
+        }
+        if (equip != null) equip.material = 0;
+        paint = 0; sticker = 0;
+    }
+
+    void UpgradeGrid()
+    {
         foreach (var b in blocks)
         {
             Vector3Int a = new Vector3Int(b.x, b.y, b.z) * 2;
@@ -102,7 +139,6 @@ public class CarBlueprint
                 b.x = best.x; b.y = best.y; b.z = best.z;
                 foreach (var c in PartDef.Cells(best, sz)) occ.Add(c);
             }
-        version = CurrentVersion;
     }
 }
 

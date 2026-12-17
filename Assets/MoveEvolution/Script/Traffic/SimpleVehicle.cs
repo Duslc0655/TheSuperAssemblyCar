@@ -34,6 +34,8 @@ public class SimpleVehicle : MonoBehaviour, IVehicleController
     public Bounds LocalBounds => new Bounds(Vector3.zero, spec.size);
     public float ForwardSpeed => rb != null ? Vector3.Dot(rb.linearVelocity, transform.forward) : 0f;
     public Rigidbody Body => rb;
+    /// <summary>目前的煞車輸入（0~1，手煞車算 1），給煞車燈用。</summary>
+    public float BrakeInput => handbrake ? 1f : brake;
 
     // ---- 建立 ----
     public static SimpleVehicle Create(VehicleKind kind, Vector3 pos, Quaternion rot)
@@ -57,6 +59,7 @@ public class SimpleVehicle : MonoBehaviour, IVehicleController
         v.rb = rb;
         v.box = box;
         v.BuildVisual();
+        go.AddComponent<VehicleLights>();   // 煞車燈、方向燈、報廢雙黃燈
         if (kind != VehicleKind.TowAmbulance)   // 救護拖吊車撞不壞，不用損毀外觀
         {
             v.damage = go.AddComponent<NpcDamage>();

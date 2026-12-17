@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
@@ -56,8 +56,11 @@ public class GridBuilder : MonoBehaviour
     // ───── 給車廠組裝畫面（AssemblyHud）用 ─────
     /// <summary>false = 不畫左邊的舊零件面板（車廠用 AssemblyHud 的新介面）。</summary>
     public bool drawPanel = true;
-    /// <summary>外觀：車漆、貼紙（CarDecor 的編號），只影響樣子。</summary>
-    public int paint, sticker;
+    /// <summary>刷子（車體 》材質、外觀）：選了以後點車上的方塊就塗上去，不放零件。</summary>
+    public enum Brush { None, Material, Paint, Sticker }
+    [System.NonSerialized] public Brush brush;
+    /// <summary>刷子的值（材質／車漆／貼紙的編號）；-1 = 還沒選，點了沒反應。</summary>
+    [System.NonSerialized] public int brushValue = -1;
     /// <summary>固定配件（配備分頁）。改了要呼叫 SetEquip 才會更新外觀。</summary>
     public Equipment equip = new Equipment();
     public void SetEquip(Equipment e) { equip = e != null ? e.Clone() : new Equipment(); RefreshDecor(); }
@@ -68,12 +71,11 @@ public class GridBuilder : MonoBehaviour
     public VehicleStats Stats => CurrentStats();
     public VehicleProfile Profile => CurrentProfile();
     public int Count(PartType t) { return CountOf(t); }
-    public void SetLook(int newPaint, int newSticker) { paint = newPaint; sticker = newSticker; RefreshDecor(); }
     /// <summary>車子有任何改動（放、拆、換外觀、換配備、清空）就 +1；AssemblyHud 的上一步／下一步用來偵測改動。</summary>
     public int ChangeVersion { get; private set; }
     /// <summary>ResetCar（接新委託）時 +1：上一步／下一步的紀錄要清掉。</summary>
     public int ResetEpoch { get; private set; }
-    void RefreshDecor() { ChangeVersion++; if (!testDriving) CarDecor.Apply(blocks, paint, sticker, cellSize, equip); }
+    void RefreshDecor() { ChangeVersion++; if (!testDriving) CarDecor.Apply(blocks, cellSize, equip); }
 
     void Awake()
     {
@@ -119,11 +121,11 @@ public class GridBuilder : MonoBehaviour
             if (prof.cargoSlots < c.cargo.Count) { error = "這趟有 " + c.cargo.Count + " 件貨物，車上只有 " + prof.cargoSlots + " 個載物籃"; return false; }
         }
 
-        bp = new CarBlueprint { name = string.IsNullOrWhiteSpace(carName) ? "MyCar" : carName, paint = paint, sticker = sticker, equip = equip.Clone() };
+        bp = new CarBlueprint { name = string.IsNullOrWhiteSpace(carName) ? "MyCar" : carName, equip = equip.Clone() };
         foreach (var kv in blocks)
         {
             PartDef d = kv.Value.GetComponent<BlockInfo>().def;
-            bp.blocks.Add(BlueprintBlock.From(kv.Key, d, kv.Value.GetComponent<BlockInfo>().rot));
+            bp.blocks.Add(BlueprintBlock.From(kv.Key, kv.Value.GetComponent<BlockInfo>()));
         }
         return true;
     }
@@ -141,12 +143,12 @@ public class GridBuilder : MonoBehaviour
     /// <summary>目前格子上的車（不檢查能不能開）：上一步／下一步存狀態用。</summary>
     public CarBlueprint Snapshot()
     {
-        var bp = new CarBlueprint { name = "Undo", paint = paint, sticker = sticker, equip = equip.Clone() };
+        var bp = new CarBlueprint { name = "Undo", equip = equip.Clone() };
         foreach (var kv in blocks)
         {
             var info = kv.Value != null ? kv.Value.GetComponent<BlockInfo>() : null;
             if (info == null || info.def == null) continue;
-            bp.blocks.Add(BlueprintBlock.From(kv.Key, info.def, info.rot));
+            bp.blocks.Add(BlueprintBlock.From(kv.Key, info));
         }
         return bp;
     }
@@ -157,12 +159,11 @@ public class GridBuilder : MonoBehaviour
         bp.Upgrade();
         if (testDriving) ToggleTestDrive();
         ClearAll();
-        paint = bp.paint; sticker = bp.sticker;
         equip = bp.equip != null ? bp.equip.Clone() : new Equipment();
         foreach (var b in bp.blocks)
         {
             PartDef def = CarLibrary.FindPart(b.part);
-            if (def != null) PlaceBlock(new Vector3Int(b.x, b.y, b.z), def, b.Rotation);
+            if (def != null) PlaceBlock(new Vector3Int(b.x, b.y, b.z), def, b.Rotation, b);
         }
         // 藍圖裡的輪胎跟底盤預設的不一樣 → 當成玩家選過的（換底盤時沿用）
         var ch = CurrentChassis; var tr = ShownTire;
@@ -224,8 +225,12 @@ public class GridBuilder : MonoBehaviour
         if (!Physics.Raycast(ray, out hit, 200f))
         {
             ghost.SetActive(false);
+            lastBrushGo = null;
             return;
         }
+
+        // 刷子（材質、車漆、貼紙）：點方塊塗上去，不放、不拆零件
+        if (brush != Brush.None) { BrushMouse(hit, mouse); return; }
 
         // 右鍵（或 E）：拆除滑鼠指著的零件
         Vector3Int target;
@@ -290,6 +295,8 @@ public class GridBuilder : MonoBehaviour
         else
         {
             PlaceBlock(anchor, def, CurrentRot());
+            GameObject nb;
+            if (blocks.TryGetValue(anchor, out nb)) BuildPop.Play(nb, cellSize);   // 進場動畫：掉下來、變大、壓扁彈回、噴灰塵
             hint = "";
         }
     }
@@ -353,6 +360,7 @@ public class GridBuilder : MonoBehaviour
         var list = new List<PartDef>();
         foreach (var b in blocks.Values) list.Add(b.GetComponent<BlockInfo>().def);
         list.AddRange(EquipmentCatalog.Defs(equip));
+        list.AddRange(EquipmentCatalog.MatDefs(blocks));
         return list;
     }
 
@@ -585,6 +593,7 @@ public class GridBuilder : MonoBehaviour
         padCell.x = Mathf.Clamp(padCell.x, -24, 24);
         padCell.y = Mathf.Clamp(padCell.y, 0, 24);
         padCell.z = Mathf.Clamp(padCell.z, -24, 24);
+        if (brush != Brush.None) { PadBrush(); return; }
 
         // 多格零件：以游標那一格為準，往 +x、+y、+z 長（2 格寬的零件剛好蓋住游標和右邊一格）
         Vector3Int size = ghostSize;
@@ -620,6 +629,101 @@ public class GridBuilder : MonoBehaviour
             if (under != null) RemoveBlock(cells[under]);
             else hint = "游標這一格是空的";
         }
+    }
+
+    // ───────────────────────── 刷子：材質、車漆、貼紙一塊一塊塗 ─────────────────────────
+    const string BrushOnlyBody = "只能塗在主體、薄板上";
+    GameObject lastBrushGo;
+
+    /// <summary>滑鼠：左鍵塗（材質、車漆可以按住拖曳連續塗；貼紙點一下貼在點到的那一面）；右鍵還原（鋼板／原色／撕掉那一面的貼紙）。</summary>
+    void BrushMouse(RaycastHit hit, Mouse mouse)
+    {
+        ghost.SetActive(false);
+        var go = hit.collider.gameObject;
+        Vector3Int a;
+        if (!cells.TryGetValue(go, out a)) { lastBrushGo = null; return; }
+        var bi = go.GetComponent<BlockInfo>();
+        bool ok = bi != null && bi.def != null && bi.def.IsBodyLike;
+        EnsurePadCursor();
+        ShowPadBox(a, bi != null ? bi.size : Vector3Int.one, ok && brushValue >= 0 ? PadFree : PadBlocked);
+        bool press = mouse.leftButton.wasPressedThisFrame, erase = mouse.rightButton.wasPressedThisFrame;
+        bool drag = brush != Brush.Sticker && mouse.leftButton.isPressed && go != lastBrushGo && lastBrushGo != null;
+        if (!mouse.leftButton.isPressed) lastBrushGo = null;
+        if (!(press || drag || erase)) return;
+        lastBrushGo = mouse.leftButton.isPressed ? go : null;
+        if (!ok) { if (press || erase) hint = BrushOnlyBody; return; }
+        int face = BlockInfo.FaceOf(vehicleRoot.InverseTransformDirection(hit.normal));
+        ApplyBrush(bi, face, erase);
+    }
+
+    /// <summary>手把／鍵盤格子游標：確定鍵塗在游標那一塊（貼紙貼在朝鏡頭的那一面）、拆除鍵還原。</summary>
+    void PadBrush()
+    {
+        ghost.SetActive(false);
+        GameObject under;
+        occ.TryGetValue(padCell, out under);
+        var bi = under != null ? under.GetComponent<BlockInfo>() : null;
+        bool ok = bi != null && bi.def != null && bi.def.IsBodyLike;
+        if (under != null) ShowPadBox(cells[under], bi.size, ok && brushValue >= 0 ? PadFree : PadBlocked);
+        else ShowPadBox(padCell, Vector3Int.one, PadBlocked);
+        if (orbit != null && orbit.followTarget == null)
+            orbit.center = Vector3.Lerp(orbit.center, CenterOf(padCell, Vector3Int.one), 1f - Mathf.Exp(-5f * Time.unscaledDeltaTime));
+
+        bool place = GameInput.PadPlacePressed && padCanPlace;
+        bool erase = (GameInput.PadRemovePressed && padCanRemove) || padRemoveRequest;
+        padRemoveRequest = false;
+        if (!place && !erase) return;
+        if (!ok) { hint = under == null ? "游標這一格是空的" : BrushOnlyBody; return; }
+        // 貼紙：貼在最朝向鏡頭的那一面
+        int face = 0; float best = float.MinValue;
+        for (int f = 0; f < 6; f++)
+        {
+            Vector3Int d = BlockInfo.FaceDirs[f];
+            float dot = Vector3.Dot(vehicleRoot.TransformDirection(new Vector3(d.x, d.y, d.z)), -cam.transform.forward);
+            if (dot > best) { best = dot; face = f; }
+        }
+        ApplyBrush(bi, face, erase);
+    }
+
+    void ApplyBrush(BlockInfo bi, int face, bool erase)
+    {
+        if (!erase && brushValue < 0)
+        {
+            hint = brush == Brush.Material ? "先在下面選一種材質" : brush == Brush.Paint ? "先在下面選一個顏色" : "先在下面選一張貼紙";
+            return;
+        }
+        int v = erase ? 0 : brushValue;
+        switch (brush)
+        {
+            case Brush.Material:
+            {
+                v = EquipmentCatalog.ClampMat(v);
+                if (bi.mat == v) return;
+                int old = bi.mat;
+                bool wasOver = CurrentStats().Overloaded;
+                bi.mat = v;
+                if (!wasOver && CurrentStats().Overloaded)   // 果凍：每塊負荷上限變一半
+                {
+                    bi.mat = old;
+                    hint = "換成「" + EquipmentCatalog.MatNames[v] + "」會超載（這種材質每塊撐得比較少）";
+                    return;
+                }
+                break;
+            }
+            case Brush.Paint:
+                v = Mathf.Clamp(v, 0, CarDecor.Paints.Length - 1);
+                if (bi.paint == v) return;
+                bi.paint = v;
+                break;
+            case Brush.Sticker:
+                v = Mathf.Clamp(v, 0, CarDecor.Stickers.Length - 1);
+                if (bi.stickers == null || bi.stickers.Length < 6) bi.stickers = new int[6];
+                if (bi.stickers[face] == v) return;
+                bi.stickers[face] = v;
+                break;
+            default: return;
+        }
+        RefreshDecor();
     }
 
     /// <summary>這一欄（x, z）最上面那個零件的上一格；整欄空的回傳 0。</summary>
@@ -740,11 +844,11 @@ public class GridBuilder : MonoBehaviour
     {
         if (blocks.Count == 0) { hint = "沒有方塊可以存"; return; }
 
-        var bp = new CarBlueprint { name = carName, paint = paint, sticker = sticker, equip = equip.Clone() };
+        var bp = new CarBlueprint { name = carName, equip = equip.Clone() };
         foreach (var kv in blocks)
         {
             PartDef d = kv.Value.GetComponent<BlockInfo>().def;
-            bp.blocks.Add(BlueprintBlock.From(kv.Key, d, kv.Value.GetComponent<BlockInfo>().rot));
+            bp.blocks.Add(BlueprintBlock.From(kv.Key, kv.Value.GetComponent<BlockInfo>()));
         }
         string path = CarLibrary.Save(bp);
         hint = "已存檔：" + bp.name;
@@ -757,14 +861,13 @@ public class GridBuilder : MonoBehaviour
         if (bp == null) { hint = "找不到：" + carName; return; }
 
         ClearAll();
-        paint = bp.paint; sticker = bp.sticker;
         equip = bp.equip != null ? bp.equip.Clone() : new Equipment();
         int n = 0, skipped = 0;
         foreach (var b in bp.blocks)
         {
             PartDef def = CarLibrary.FindPart(b.part);
             if (def == null) { skipped++; continue; }
-            PlaceBlock(new Vector3Int(b.x, b.y, b.z), def, b.Rotation);
+            PlaceBlock(new Vector3Int(b.x, b.y, b.z), def, b.Rotation, b);
             n++;
         }
         hint = "已載入：" + bp.name + "（" + n + " 個方塊" + (skipped > 0 ? "，" + skipped + " 個舊零件略過" : "") + "）";
@@ -782,7 +885,6 @@ public class GridBuilder : MonoBehaviour
     {
         if (testDriving) ToggleTestDrive();
         ClearAll();
-        paint = 0; sticker = 0;
         equip = new Equipment();
         tirePicked = false;
         hint = "";
@@ -821,16 +923,55 @@ public class GridBuilder : MonoBehaviour
         ghost = PartFactory.Create(gd, cellSize, ghostSize);
         ghost.name = "Ghost";
         foreach (var c in ghost.GetComponentsInChildren<Collider>()) c.enabled = false;
-        // 有美術模型：預覽保留模型本來的顏色（跟放下去一樣）；方塊才用淡一點的零件顏色
+        // 預覽：半透明（還沒放下去）。有美術模型：保留模型本來的顏色；方塊才用淡一點的零件顏色
         var gpv = ghost.GetComponent<PartVisual>();
-        if (gpv == null || !gpv.IsModel)
-            foreach (var r in ghost.GetComponentsInChildren<Renderer>())
-                PartVisual.SetColor(r, Color.Lerp(PartCatalog.All[selected].color, Color.white, 0.45f));
+        bool isModel = gpv != null && gpv.IsModel;
+        foreach (var r in ghost.GetComponentsInChildren<Renderer>())
+        {
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            var mats = r.sharedMaterials;
+            var cols = new Color[mats.Length];
+            for (int k = 0; k < mats.Length; k++) cols[k] = PartVisual.GetColor(r, k);
+            for (int k = 0; k < mats.Length; k++) mats[k] = GhostMat(mats[k]);
+            r.sharedMaterials = mats;
+            for (int k = 0; k < mats.Length; k++)
+            {
+                Color c = isModel ? cols[k] : Color.Lerp(PartCatalog.All[selected].color, Color.white, 0.45f);
+                c.a = GhostAlpha;
+                PartVisual.SetColor(r, k, c);
+            }
+        }
         if (gpv != null) gpv.Capture(gpv.IsModel);   // 記下預覽顏色，紅框染紅後才還原得回來
         ghost.SetActive(false);
     }
 
-    void PlaceBlock(Vector3Int cell, PartDef def, Quaternion rot)
+    // ───── 預覽零件的半透明材質（每種原本的材質只複製一次）─────
+    const float GhostAlpha = 0.45f;
+    static readonly Dictionary<Material, Material> ghostMats = new Dictionary<Material, Material>();
+
+    static Material GhostMat(Material src)
+    {
+        if (src == null) return null;
+        Material m;
+        if (ghostMats.TryGetValue(src, out m) && m != null) return m;
+        m = new Material(src) { name = src.name + " (Ghost)" };
+        // URP Lit／Unlit 改成半透明
+        if (m.HasProperty("_Surface")) m.SetFloat("_Surface", 1f);
+        if (m.HasProperty("_Blend")) m.SetFloat("_Blend", 0f);
+        m.SetOverrideTag("RenderType", "Transparent");
+        m.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+        m.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+        if (m.HasProperty("_SrcBlendAlpha")) m.SetFloat("_SrcBlendAlpha", (float)UnityEngine.Rendering.BlendMode.One);
+        if (m.HasProperty("_DstBlendAlpha")) m.SetFloat("_DstBlendAlpha", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+        m.SetFloat("_ZWrite", 0f);
+        m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+        m.DisableKeyword("_ALPHATEST_ON");
+        m.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+        ghostMats[src] = m;
+        return m;
+    }
+
+    void PlaceBlock(Vector3Int cell, PartDef def, Quaternion rot, BlueprintBlock look = null)
     {
         if (!def.rotatable) rot = Quaternion.identity;
         Vector3Int size = def.FootprintFor(rot);
@@ -840,6 +981,7 @@ public class GridBuilder : MonoBehaviour
         b.transform.position = CenterOf(cell, size);
         b.transform.localRotation = Quaternion.identity;
         b.GetComponent<BlockInfo>().rot = rot;
+        if (look != null && def.IsBodyLike) b.GetComponent<BlockInfo>().SetLook(look);   // 讀藍圖：這一塊的材質、車漆、貼紙
         b.name = def.displayName + " " + cell.x + "," + cell.y + "," + cell.z;
         blocks[cell] = b;
         cells[b] = cell;
@@ -968,14 +1110,7 @@ public class GridBuilder : MonoBehaviour
         var defs = new List<PartDef>();
         foreach (var b in blocks.Values) defs.Add(b.GetComponent<BlockInfo>().def);
         defs.AddRange(EquipmentCatalog.Defs(equip));   // 固定配件也算性能、負荷
-        // 材質：每塊主體、薄板提供的負荷上限要乘倍率（裝甲 1.5 倍、果凍一半）
-        float mul = EquipmentCatalog.MatCapacityMul[EquipmentCatalog.MatOf(equip)];
-        if (mul != 1f)
-        {
-            float cap = 0f;
-            foreach (var b in blocks.Values) { var d = b.GetComponent<BlockInfo>().def; if (d.IsBodyLike) cap += d.loadCapacity; }
-            defs.Add(new PartDef { type = PartType.Special, displayName = "材質", loadCapacity = cap * (mul - 1f) });
-        }
+        defs.AddRange(EquipmentCatalog.MatDefs(blocks));   // 材質：每一塊自己的（負荷上限倍率、速度／穩定／舒適照比例）
         return VehicleStats.From(defs);
     }
 

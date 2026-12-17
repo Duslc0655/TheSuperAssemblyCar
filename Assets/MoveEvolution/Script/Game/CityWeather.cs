@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
@@ -24,6 +24,8 @@ public class CityWeather : MonoBehaviour
         public Color skyTint; public float exposure, atmosphere;
         public float sunIntensity; public Color sunColor;
         public Color fogColor; public float fogDensity;
+        public Color skyTop;               // 卡通天空（Stylized/Sky）天頂的顏色；地平線＝霧的顏色
+        public float sunDisc = 1f;         // 太陽、光暈看得到幾成（陰天幾乎看不到）
         public float ambient;              // 環境光倍率
         public float rainRate;             // 0 = 不下雨
         public float rainSlant;            // 雨斜斜的（m/s 水平速度）
@@ -73,24 +75,28 @@ public class CityWeather : MonoBehaviour
                     skyTint = new Color(0.28f, 0.30f, 0.36f), exposure = 0.55f, atmosphere = 1.6f,
                     sunIntensity = 0.5f, sunColor = new Color(0.75f, 0.80f, 0.95f),
                     fogColor = new Color(0.42f, 0.45f, 0.50f), fogDensity = 0.0055f, ambient = 0.7f,
+                    skyTop = new Color(0.22f, 0.25f, 0.31f), sunDisc = 0.08f,
                     rainRate = 500f, lightning = true, icon = IconKit.RainColor };
             case Kind.Storm:
                 return new Preset { headline = "風雨交加特報",
                     skyTint = new Color(0.22f, 0.24f, 0.28f), exposure = 0.42f, atmosphere = 2f,
                     sunIntensity = 0.32f, sunColor = new Color(0.70f, 0.76f, 0.90f),
                     fogColor = new Color(0.34f, 0.37f, 0.42f), fogDensity = 0.0075f, ambient = 0.6f,
+                    skyTop = new Color(0.15f, 0.17f, 0.21f), sunDisc = 0f,
                     rainRate = 1000f, rainSlant = 7f, windStreaks = true, leaves = true, lightning = true, icon = IconKit.WindColor };
             case Kind.Gale:
                 return new Preset { headline = "強陣風特報",
                     skyTint = new Color(0.62f, 0.56f, 0.44f), exposure = 1.05f, atmosphere = 1.8f,
                     sunIntensity = 1.5f, sunColor = new Color(1f, 0.90f, 0.75f),
                     fogColor = new Color(0.74f, 0.69f, 0.58f), fogDensity = 0.0045f, ambient = 0.9f,
+                    skyTop = new Color(0.55f, 0.60f, 0.62f), sunDisc = 0.6f,
                     windStreaks = true, leaves = true, icon = IconKit.WindColor };
             default:
                 return new Preset { headline = "淹水坑洞特報",
                     skyTint = new Color(0.42f, 0.46f, 0.44f), exposure = 0.8f, atmosphere = 1.4f,
                     sunIntensity = 0.9f, sunColor = new Color(0.90f, 0.92f, 0.88f),
                     fogColor = new Color(0.55f, 0.58f, 0.54f), fogDensity = 0.0045f, ambient = 0.8f,
+                    skyTop = new Color(0.36f, 0.43f, 0.46f), sunDisc = 0.3f,
                     rainRate = 140f, icon = IconKit.FloodColor };
         }
     }
@@ -153,12 +159,26 @@ public class CityWeather : MonoBehaviour
 
     void ApplySky()
     {
-        if (RenderSettings.skybox != null)
+        // 底：卡通漸層天空（AtmosphereFx.TownSky）；找不到才用場景原本的天空
+        var src = AtmosphereFx.TownSky;
+        if (src == null) src = RenderSettings.skybox;
+        if (src != null)
         {
-            var m = new Material(RenderSettings.skybox) { name = "CityWeatherSky" };   // 複製，不改到原本的資產
+            var m = new Material(src) { name = "CityWeatherSky" };   // 複製，不改到原本的資產
+            // Unity 內建的 Procedural 天空
             if (m.HasProperty("_SkyTint")) m.SetColor("_SkyTint", p.skyTint);
             if (m.HasProperty("_Exposure")) m.SetFloat("_Exposure", p.exposure);
             if (m.HasProperty("_AtmosphereThickness")) m.SetFloat("_AtmosphereThickness", p.atmosphere);
+            // 卡通漸層天空：天頂照天氣、地平線＝霧的顏色（遠景融進天空）、陰天把太陽藏起來
+            if (m.HasProperty("_SkyGradientTop"))
+            {
+                m.SetColor("_SkyGradientTop", p.skyTop);
+                m.SetColor("_SkyGradientBottom", p.fogColor);
+                m.SetColor("_HorizonLineColor", Color.Lerp(p.fogColor, Color.white, 0.2f));
+                m.SetFloat("_SunDiscMultiplier", m.GetFloat("_SunDiscMultiplier") * p.sunDisc);
+                m.SetFloat("_SunHaloContribution", m.GetFloat("_SunHaloContribution") * p.sunDisc);
+                m.SetColor("_SunHaloColor", Color.Lerp(p.fogColor, m.GetColor("_SunHaloColor"), p.sunDisc));
+            }
             RenderSettings.skybox = m;
         }
         RenderSettings.fog = true;

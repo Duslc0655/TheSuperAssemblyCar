@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 
 public enum FailKind { None, PassengerComfort, PassengerEjected, CargoBroken, CargoWet, CargoLost, Flipped, HitPedestrian, CarBroken, Fell, PassengerInjured }
@@ -18,6 +18,8 @@ public class LevelRunner : MonoBehaviour
     public RoadNetwork net;
 
     public int goalNode = -1;
+    public int goalEdge = -1;          // 終點在某條路中間（exactDestination）時是那條路，否則 -1
+    public const float ExactFinishRadius = 3.5f;   // 房子門口的終點：綠圈半徑（公尺），車子任何部分碰到就算到
     public Vector3 goalPos;
     public float finishRadius = 10f;
 
@@ -40,6 +42,8 @@ public class LevelRunner : MonoBehaviour
     public int PointsGained { get; private set; }
     public int Bonus { get; private set; }
     public int GearsLeft { get; private set; } = PlayerProgress.MaxGears;   // 失敗後剩幾個齒輪
+    public bool GearBroke { get; private set; }       // 這次失敗有沒有真的扣到齒輪（已經用完就沒扣）
+    public int ChallengeBonus { get; private set; }   // 這次拿到的齒輪挑戰獎勵（0 = 沒有）
     public List<string> Report { get; private set; }
 
     public VehicleDriver Car => drive != null ? drive.Car : null;
@@ -52,6 +56,10 @@ public class LevelRunner : MonoBehaviour
 
     int lastIdx;
     bool started;
+    int spliceIdx;                    // 路線改過的接點：進度只在這之後找（迴轉時才不會對到舊路）
+    int onRouteIdx; float onRouteT;   // 最後一次確實開在路線上的位置
+    [Tooltip("繞路後，還沒發生的事件至少搬到玩家前方幾公尺（要比 Hazard.RevealAhead 大，玩家才看不到搬家）")]
+    public float relocateAhead = 90f;
 
     // ───────── 建立 ─────────
 
@@ -62,9 +70,21 @@ public class LevelRunner : MonoBehaviour
         net = RoadNetwork.Instance;
         if (net == null || c == null) { enabled = false; return; }
         goalNode = net.NearestNode(c.destination);
-        goalPos = net.Node(goalNode).p;
-        // 車道在路口半徑外就轉進下一條路了，所以終點範圍要比路口半徑大一點
-        finishRadius = Mathf.Clamp(net.Node(goalNode).r + 4f, 8f, 22f);
+        if (c.exactDestination)
+        {
+            // 終點是路中間的某一點（房子門口）：路線開上那條路、到那個點為止；綠圈縮小、圓心在道路中線，兩個車道都碰得到
+            goalPos = c.destination;
+            bool fwd; float dist;
+            if (!net.FindNearest(goalPos, Vector3.zero, out goalEdge, out fwd, out dist)) goalEdge = -1;
+            finishRadius = ExactFinishRadius;
+        }
+        else
+        {
+            goalEdge = -1;
+            goalPos = net.Node(goalNode).p;
+            // 車道在路口半徑外就轉進下一條路了，所以終點範圍要比路口半徑大一點
+            finishRadius = Mathf.Clamp(net.Node(goalNode).r + 4f, 8f, 22f);
+        }
     }
 
     System.Collections.IEnumerator Start()
@@ -112,14 +132,19 @@ public class LevelRunner : MonoBehaviour
         var r = RoadRoute.FromPosition(net, pos, heading, 0.5f, 1f, out idx);
         if (r == null) return false;
         r.goalNode = goalNode;
+        r.goalEdge = goalEdge;
         outPts.Clear();
         outPts.Add(new Vector3(pos.x, r.Point(idx).y, pos.z));
         float len = 0f;
         for (int i = idx; i < idx + 4000 && len < 4000f; i++)
         {
             RoadRoute.Crossing c;
-            if (r.NextCrossing(i, out c) && c.node == goalNode && i >= c.entry) break;
             Vector3 p = r.Point(i);
+            if (goalEdge >= 0)
+            {
+                if (Flat(p - goalPos) < 8f) break;   // 開到房子門口（對向車道離中線也才 3~4 m）
+            }
+            else if (r.NextCrossing(i, out c) && c.node == goalNode && i >= c.entry) break;
             len += Vector3.Distance(outPts[outPts.Count - 1], p);
             outPts.Add(p);
             r.Trim(i);
@@ -279,6 +304,75 @@ public class LevelRunner : MonoBehaviour
         if (!TraceRoute(pos, heading, pts) || pts.Count < 2) return;
         SetNav(pts);
         RerouteCount++;
+        SpliceRoute(pts);
+    }
+
+    // ───────── 繞路：把關卡路線接上新規劃的路，事件跟著搬過去 ─────────
+    // planned 變成「開過的舊路線（到離開路線的地方）＋ 離開點 → 車子 ＋ 新規劃的路」。
+    // 進度（ProgressS）因此是連續的，已經發生的事件位置不變；還沒發生的事件重新鋪到新路線前方。
+    void SpliceRoute(List<Vector3> ahead)
+    {
+        if (planned.Count < 2 || ahead.Count < 2 || Finished) return;
+        int keep = Mathf.Clamp(onRouteIdx, spliceIdx, planned.Count - 2);
+        float cutS = Mathf.Lerp(cum[keep], cum[keep + 1], onRouteT);
+        Vector3 cut = Vector3.Lerp(planned[keep], planned[keep + 1], onRouteT);
+        float oldTotal = TotalLength;
+
+        planned.RemoveRange(keep + 1, planned.Count - keep - 1);
+        planned.Add(cut);
+        planned.AddRange(ahead);
+        cum.Clear();
+        cum.Add(0f);
+        for (int i = 1; i < planned.Count; i++) cum.Add(cum[i - 1] + Flat(planned[i] - planned[i - 1]));
+
+        spliceIdx = keep + 1;             // 「離開點 → 車子」這一段
+        lastIdx = onRouteIdx = spliceIdx;
+        onRouteT = 1f;
+        float carS = cum[spliceIdx + 1];
+        ProgressS = carS;
+        OffRoute = 0f;
+
+        RelocateHazards(cutS, oldTotal, carS);
+    }
+
+    void RelocateHazards(float cutS, float oldTotal, float carS)
+    {
+        var order = new List<int>();
+        for (int i = 0; i < hazards.Count; i++) if (hazards[i] != null) order.Add(i);
+        order.Sort((a, b) => hazards[a].sStart.CompareTo(hazards[b].sStart));
+
+        // 剩下的路變長／變短，事件之間的距離跟著等比例伸縮；順序不變
+        float scale = Mathf.Max(1f, TotalLength - carS) / Mathf.Max(1f, oldTotal - cutS);
+        // 已經開始演的事件留在原地；還沒發生的照順序重新排到新路線前方，彼此不重疊、也不壓到已經在演的事件
+        float lockedEnd = float.MinValue;
+        var todo = new List<int>();
+        foreach (int i in order)
+        {
+            var h = hazards[i];
+            if (h.Locked) { h.OnRouteChanged(cutS); continue; }
+            todo.Add(i);
+        }
+        foreach (int i in order) if (hazards[i] != null && hazards[i].Locked) lockedEnd = Mathf.Max(lockedEnd, Mathf.Min(hazards[i].sEnd, carS));
+        float lo = Mathf.Max(carS + relocateAhead, lockedEnd + HazardGap);
+        float hi = TotalLength - 15f;
+        // 剩下的路太短：最近可以排到玩家前方剛好看不到的地方（RevealAhead 外一點）
+        if (hi - lo < 40f) lo = Mathf.Max(carS + Hazard.RevealAhead + 5f, lockedEnd + HazardGap);
+        var specs = new List<HazardSpec>();
+        var want = new List<float>();
+        foreach (int i in todo) { specs.Add(hazards[i].spec); want.Add(carS + Mathf.Max(0f, hazards[i].sStart - cutS) * scale); }
+        var laid = LayoutHazards(specs, want, lo, hi);
+        int moved = 0;
+        for (int k = 0; k < todo.Count; k++)
+        {
+            int i = todo[k];
+            hazards[i].Retire();
+            var nh = Hazard.Create(laid[k].spec.kind, this);
+            if (nh == null) continue;
+            nh.Init(this, laid[k].spec, laid[k].s);
+            hazards[i] = nh;
+            moved++;
+        }
+        if (moved > 0) Debug.Log("[LevelRunner] 玩家繞路：" + moved + " 個還沒發生的事件搬到新路線上");
     }
 
     void DrawNav(Vector3 carPos)
@@ -311,16 +405,70 @@ public class LevelRunner : MonoBehaviour
         beam.name = "GoalBeam";
     }
 
+    // 事件之間至少空這麼多公尺：三個難關要分開、一關一關來，不會疊在一起
+    public const float HazardGap = 20f;
+
     void PlaceHazards()
     {
-        foreach (var h in commission.hazards)
+        var specs = new List<HazardSpec>(commission.hazards);
+        specs.Sort((a, b) => a.at.CompareTo(b.at));
+        var want = new List<float>();
+        foreach (var h in specs) want.Add(h.at * TotalLength);
+        var laid = LayoutHazards(specs, want, 25f, TotalLength - 15f);
+        for (int i = 0; i < specs.Count; i++)
         {
-            float s = Mathf.Clamp(h.at * TotalLength, 25f, Mathf.Max(30f, TotalLength - h.length - 15f));
-            Hazard hz = Hazard.Create(h.kind, this);
+            Hazard hz = Hazard.Create(specs[i].kind, this);
             if (hz == null) continue;
-            hz.Init(this, h, s);
+            hz.Init(this, laid[i].spec, laid[i].s);
             hazards.Add(hz);
         }
+    }
+
+    struct Laid { public HazardSpec spec; public float s; }
+
+    /// <summary>
+    /// 把事件排在 [lo, hi] 之間、照順序、彼此至少隔 HazardGap 公尺，不重疊。
+    /// 路不夠長時：先把事件縮短（最少剩原本的 4 成），還不夠就把間隔縮到 8 m。
+    /// 以前的寫法是每個事件各自「夾在終點前」，路短的時候後面的事件（例如 60 m 的雷陣雨）會被往前推，壓到前一個事件上。
+    /// </summary>
+    List<Laid> LayoutHazards(List<HazardSpec> specs, List<float> want, float lo, float hi)
+    {
+        int n = specs.Count;
+        var res = new List<Laid>();
+        if (n == 0) return res;
+        var len = new float[n];
+        float sum = 0f;
+        for (int i = 0; i < n; i++) { len[i] = OriginalLength(specs[i]); sum += len[i]; }
+        float room = Mathf.Max(1f, hi - lo);
+        float gap = HazardGap;
+        if (sum + gap * (n - 1) > room)
+        {
+            float f = Mathf.Clamp((room - gap * (n - 1)) / sum, 0.4f, 1f);
+            sum = 0f;
+            for (int i = 0; i < n; i++) { len[i] *= f; sum += len[i]; }
+            if (sum + gap * (n - 1) > room && n > 1) gap = Mathf.Max(8f, (room - sum) / (n - 1));
+        }
+        var st = new float[n];
+        // 往後推：不早於 lo、不早於前一個的結尾＋間隔
+        for (int i = 0; i < n; i++) st[i] = Mathf.Max(want[i], lo, i > 0 ? st[i - 1] + len[i - 1] + gap : lo);
+        // 往前拉：不晚於終點前、不晚於下一個的開頭－間隔
+        for (int i = n - 1; i >= 0; i--) st[i] = Mathf.Min(st[i], (i == n - 1 ? hi : st[i + 1] - gap) - len[i]);
+        // 再保證不早於 lo（路真的太短時，寧可排到靠近終點也不要疊在一起）
+        for (int i = 0; i < n; i++) st[i] = Mathf.Max(st[i], lo, i > 0 ? st[i - 1] + len[i - 1] + gap : lo);
+        for (int i = 0; i < n; i++)
+        {
+            var o = specs[i];
+            var sp = Mathf.Approximately(len[i], o.length) ? o : new HazardSpec { kind = o.kind, at = o.at, length = len[i], strength = o.strength };
+            res.Add(new Laid { spec = sp, s = st[i] });
+        }
+        return res;
+    }
+
+    // 事件縮短過的話，從委託資料找回原本的長度（繞路多次才不會越縮越短）
+    float OriginalLength(HazardSpec h)
+    {
+        foreach (var o in commission.hazards) if (o.kind == h.kind && Mathf.Approximately(o.at, h.at)) return o.length;
+        return h.length;
     }
 
     // ───────── 每格 ─────────
@@ -341,7 +489,7 @@ public class LevelRunner : MonoBehaviour
         if (body == null) return;
         Vector3 p = body.position;
         float best = float.MaxValue; int bi = lastIdx; float bt = 0f;
-        int from = Mathf.Max(0, lastIdx - 10), to = Mathf.Min(planned.Count - 2, lastIdx + 60);
+        int from = Mathf.Max(spliceIdx, lastIdx - 10), to = Mathf.Min(planned.Count - 2, lastIdx + 60);
         for (int i = from; i <= to; i++)
         {
             Vector3 a = planned[i], b = planned[i + 1];
@@ -353,7 +501,7 @@ public class LevelRunner : MonoBehaviour
         }
         // 離太遠（例如開錯路）就整條重找
         if (best > 25f)
-            for (int i = 0; i < planned.Count - 1; i++)
+            for (int i = spliceIdx; i < planned.Count - 1; i++)
             {
                 Vector3 a = planned[i], b = planned[i + 1];
                 Vector3 ab = b - a; ab.y = 0f;
@@ -365,6 +513,7 @@ public class LevelRunner : MonoBehaviour
         lastIdx = bi;
         OffRoute = best;
         ProgressS = Mathf.Lerp(cum[bi], cum[bi + 1], bt);
+        if (best < 8f) { onRouteIdx = bi; onRouteT = bt; }
     }
 
     // NPC 駕駛：依路上的事件和終點給速限，接近終點時停下來
@@ -374,6 +523,7 @@ public class LevelRunner : MonoBehaviour
         Transform body = Car != null ? Car.VehicleTransform : null;
         if (ai == null || body == null) return;
         if (ai.Route != null && ai.Route.goalNode != goalNode) ai.Route.goalNode = goalNode;
+        if (ai.Route != null && ai.Route.goalEdge != goalEdge) ai.Route.goalEdge = goalEdge;
 
         // 往前看 80 m：前面有限速路段就提早、溫和地減速（約 0.15 G）
         float limit = 0f;
@@ -399,7 +549,31 @@ public class LevelRunner : MonoBehaviour
     {
         Transform body = Car != null ? Car.VehicleTransform : null;
         if (body == null) return false;
-        return Flat(goalPos - body.position) < finishRadius && ProgressS > TotalLength * 0.5f;
+        if (ProgressS <= TotalLength * 0.5f) return false;
+        if (Flat(goalPos - body.position) < finishRadius) return true;
+        return CarTouchDistance() < finishRadius;
+    }
+
+    // 車子任何一塊碰撞體離終點圓心多遠（只看水平）：車頭一碰到綠圈就算到，不用整台開進去
+    readonly List<Collider> carCols = new List<Collider>();
+    float carColsAt = -99f;
+    float CarTouchDistance()
+    {
+        var car = Car;
+        if (car == null) return float.MaxValue;
+        if (Time.time - carColsAt > 0.5f) { carColsAt = Time.time; car.GetComponentsInChildren(false, carCols); }
+        float best = float.MaxValue;
+        foreach (var col in carCols)
+        {
+            if (col == null || !col.enabled || col.isTrigger) continue;
+            var rb = col.attachedRigidbody;
+            if (rb != null && rb.transform != car.VehicleTransform && !rb.transform.IsChildOf(car.VehicleTransform)) continue;   // 撞掉飛出去的方塊不算
+            Bounds b = col.bounds;
+            float dx = Mathf.Max(0f, Mathf.Max(b.min.x - goalPos.x, goalPos.x - b.max.x));
+            float dz = Mathf.Max(0f, Mathf.Max(b.min.z - goalPos.z, goalPos.z - b.max.z));
+            best = Mathf.Min(best, Mathf.Sqrt(dx * dx + dz * dz));
+        }
+        return best;
     }
 
     public bool IsPlayerCar(Collider c)
@@ -409,9 +583,21 @@ public class LevelRunner : MonoBehaviour
 
     // ───────── 結算 ─────────
 
+    /// <summary>演出中（例如小孩反擊）先擋住其他失敗判定，演完再由演出自己結算。</summary>
+    public bool HoldFinish;
+    /// <summary>這次失敗是「撞到小孩 → 反被小孩打爛」的彩蛋（大字卡換台詞）。</summary>
+    public bool KidCounter { get; private set; }
+
+    public void FinishKidCounter(string detail)
+    {
+        HoldFinish = false;
+        KidCounter = true;
+        Finish(false, FailKind.HitPedestrian, detail);
+    }
+
     public void Finish(bool success, FailKind reason, string detail)
     {
-        if (Finished) return;
+        if (Finished || HoldFinish) return;
         Finished = true;
         Success = success;
         FailReason = reason;
@@ -439,12 +625,15 @@ public class LevelRunner : MonoBehaviour
             if (Monitor.MinIntegrity >= 99.5f) Bonus += 5;
             Bonus += Monitor.PiggyBonus;   // 小豬撲滿平安送到
         }
+        // 齒輪挑戰：齒輪還沒用完就過關（第一次過關）→ 額外點數。要在 Record 前判斷（Record 會寫入最佳星數）
+        ChallengeBonus = success && commission != null && PlayerProgress.ChallengeAvailable(commission.id) ? PlayerProgress.ChallengeBonus : 0;
         PointsGained = PlayerProgress.Record(commission, success, Stars, progress, Bonus);
-        // 齒輪：失敗 −1（送一次免費回車廠）；過關補滿
+        if (ChallengeBonus > 0) { PlayerProgress.Points += ChallengeBonus; PointsGained += ChallengeBonus; }
+        // 齒輪：失敗 −1（送一次免費回車廠，用完就停在 0、不懲罰）；過關補滿
         if (commission != null)
         {
             if (success) PlayerProgress.RefillGears(commission.id);
-            else GearsLeft = PlayerProgress.LoseGear(commission.id);
+            else { GearBroke = PlayerProgress.Gears(commission.id) > 0; GearsLeft = PlayerProgress.LoseGear(commission.id); }
         }
         Report = Diagnosis.Build(this);
         Hud.ShowResult();

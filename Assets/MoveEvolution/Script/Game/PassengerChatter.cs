@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
@@ -133,6 +133,10 @@ public class PassengerChatter : MonoBehaviour
             if (level == null) return;
         }
         if (mon == null) { mon = level.Monitor; if (mon == null || mon.riders.Count == 0) return; BuildCanvas(); }
+
+        // 過場演出中（小孩反擊）：泡泡全部藏起來、不講話
+        if (canvas != null) canvas.enabled = !level.HoldFinish;
+        if (level.HoldFinish) return;
 
         float now = Time.time;
         if (!level.Finished)

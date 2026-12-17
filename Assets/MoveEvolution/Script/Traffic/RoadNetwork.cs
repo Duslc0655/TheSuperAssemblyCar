@@ -164,50 +164,209 @@ public class RoadNetwork
     }
 
     // ───────── 路口通行權 ─────────
-    // 同一時間只讓「同一個方向來的車」進路口；別的方向要在停止線前等。
+    // 看每台車「這次穿過路口的路線」會不會交叉：不交叉的（對向直行、各自右轉…）可以同時進。
+    // 會交叉時照台灣無號誌路口的路權（道路交通安全規則第 102 條）排先後：
+    //   路寬的（幹道／多線道）先 → 直行車先於轉彎車 → 左方車讓右方車；
+    //   有人等超過 RotateAfter 秒就改成先到先走（壅塞時輪流通行），避免有人一直等不到、或三方互讓卡死。
+
+    /// <summary>一台車這次穿過路口的路線。</summary>
+    public class Movement
+    {
+        public int approach = -1;      // 從哪條路、哪個方向來
+        public int turn;               // -1 左轉、0 直行、1 右轉
+        public Vector2[] path;         // 路口內的路線（xz）；null = 不知道，當成跟所有方向都衝突
+        public float halfWidth = 1f;   // 車寬的一半（兩輪車窄，可以和汽車並排）
+        public float roadHalfWidth;    // 來的那條路的半路寬（判斷幹道／多線道）
+        public Vector3 inDir;          // 進路口的行進方向
+    }
+
+    public const float RotateAfter = 4f;      // 等超過這麼久就輪流（先到先走）
+    public const float MainRoadMargin = 1.5f; // 半路寬差超過這麼多才算幹道 vs 支道
+
+    class Holder { public Movement m; public float time; }
+    class Waiter { public Movement m; public float since, seen; public int id; }
 
     class Junction
     {
-        public int approach = -1;
-        public readonly Dictionary<object, float> holders = new Dictionary<object, float>();
+        public readonly Dictionary<object, Holder> holders = new Dictionary<object, Holder>();
+        public readonly Dictionary<object, Waiter> waiters = new Dictionary<object, Waiter>();
     }
     readonly Junction[] junctions;
 
+    /// <summary>只知道從哪來（舊的呼叫方式）：路線不明，當成跟其他方向都衝突。</summary>
     public bool TryEnter(int node, object who, int approachKey, bool force = false)
+    {
+        return TryEnter(node, who, new Movement { approach = approachKey, inDir = ApproachDir(approachKey) }, force);
+    }
+
+    /// <summary>無號誌路口：路線沒跟路口裡的車交叉、也沒有路權比自己大的車在等，就可以進。force = 直接進（緊急車輛、等太久）。</summary>
+    public bool TryEnter(int node, object who, Movement m, bool force = false)
+    {
+        return Admit(node, who, m, force, false);
+    }
+
+    /// <summary>紅綠燈路口（呼叫前已確認是綠燈或來不及停的黃燈）：上一組時相的車還在路口裡就先等；同一組裡一樣看路線交叉和路權（左轉讓對向直行）。</summary>
+    public bool TryEnterSignal(int node, object who, Movement m)
+    {
+        return Admit(node, who, m, false, true);
+    }
+
+    bool Admit(int node, object who, Movement m, bool force, bool signal)
     {
         var j = junctions[node];
         Purge(j);
-        if (j.holders.ContainsKey(who)) { j.holders[who] = Time.time; return true; }
-        if (j.holders.Count == 0 || j.approach == approachKey || force)
+        float now = Time.time;
+        Holder self;
+        if (j.holders.TryGetValue(who, out self)) { self.time = now; return true; }
+
+        if (!force)
         {
-            if (j.holders.Count == 0) j.approach = approachKey;
-            j.holders[who] = Time.time;
-            return true;
+            int myGroup = signal ? TrafficSignals.GroupOf(node, m.approach) : 0;
+            foreach (var kv in j.holders)
+            {
+                var h = kv.Value.m;
+                if (signal && TrafficSignals.GroupOf(node, h.approach) != myGroup) { Queue(j, who, m, now); return false; }
+                if (Conflicts(m, h)) { Queue(j, who, m, now); return false; }
+            }
+            var me = Queue(j, who, m, now);
+            foreach (var kv in j.waiters)
+            {
+                if (ReferenceEquals(kv.Key, who)) continue;
+                var w = kv.Value;
+                if (now - w.seen > 0.4f) continue;
+                if (signal && TrafficSignals.GroupOf(node, w.m.approach) != myGroup) continue;   // 那邊是紅燈
+                if (!Conflicts(m, w.m)) continue;
+                if (Before(w, me, now)) return false;
+            }
         }
+        j.waiters.Remove(who);
+        j.holders[who] = new Holder { m = m, time = now };
+        return true;
+    }
+
+    static int waiterIds;
+    static Waiter Queue(Junction j, object who, Movement m, float now)
+    {
+        Waiter w;
+        if (!j.waiters.TryGetValue(who, out w)) j.waiters[who] = w = new Waiter { since = now, id = ++waiterIds };
+        w.m = m;
+        w.seen = now;
+        return w;
+    }
+
+    /// <summary>a 是否應該比 b 先走（對任兩台車結果一定是一先一後，不會互讓）。</summary>
+    static bool Before(Waiter a, Waiter b, float now)
+    {
+        // 壅塞時輪流：有人等久了就先到先走
+        if (now - a.since > RotateAfter || now - b.since > RotateAfter)
+        {
+            if (!Mathf.Approximately(a.since, b.since)) return a.since < b.since;
+            return a.id < b.id;
+        }
+        // 1. 幹道／多線道先
+        float dw = a.m.roadHalfWidth - b.m.roadHalfWidth;
+        if (dw > MainRoadMargin) return true;
+        if (dw < -MainRoadMargin) return false;
+        // 2. 直行先於轉彎
+        bool aStraight = a.m.turn == 0, bStraight = b.m.turn == 0;
+        if (aStraight != bStraight) return aStraight;
+        // 3. 左方車讓右方車：b 從 a 的右邊來（b 的行進方向是 a 往左轉 90°）→ b 先
+        float ang = Vector3.SignedAngle(a.m.inDir, b.m.inDir, Vector3.up);
+        if (ang < -45f && ang > -135f) return false;
+        if (ang > 45f && ang < 135f) return true;
+        // 4. 都一樣：先到先走
+        if (!Mathf.Approximately(a.since, b.since)) return a.since < b.since;
+        return a.id < b.id;
+    }
+
+    static bool Conflicts(Movement a, Movement b)
+    {
+        if (a.approach >= 0 && a.approach == b.approach) return false;   // 同一條路來的：排隊跟車，交給跟車距離
+        if (a.path == null || b.path == null || a.path.Length < 2 || b.path.Length < 2) return true;
+        float clear = a.halfWidth + b.halfWidth + 0.5f;
+        float clear2 = clear * clear;
+        for (int i = 1; i < a.path.Length; i++)
+            for (int k = 1; k < b.path.Length; k++)
+                if (SegSegDist2(a.path[i - 1], a.path[i], b.path[k - 1], b.path[k]) < clear2) return true;
         return false;
+    }
+
+    static float SegSegDist2(Vector2 p1, Vector2 q1, Vector2 p2, Vector2 q2)
+    {
+        if (SegIntersect(p1, q1, p2, q2)) return 0f;
+        return Mathf.Min(Mathf.Min(PtSeg2(p1, p2, q2), PtSeg2(q1, p2, q2)), Mathf.Min(PtSeg2(p2, p1, q1), PtSeg2(q2, p1, q1)));
+    }
+
+    static float PtSeg2(Vector2 p, Vector2 a, Vector2 b)
+    {
+        Vector2 ab = b - a;
+        float t = ab.sqrMagnitude < 1e-6f ? 0f : Mathf.Clamp01(Vector2.Dot(p - a, ab) / ab.sqrMagnitude);
+        return (a + ab * t - p).sqrMagnitude;
+    }
+
+    static bool SegIntersect(Vector2 a, Vector2 b, Vector2 c, Vector2 d)
+    {
+        float Cross(Vector2 o, Vector2 p, Vector2 q) => (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x);
+        float d1 = Cross(c, d, a), d2 = Cross(c, d, b), d3 = Cross(a, b, c), d4 = Cross(a, b, d);
+        return ((d1 > 0f && d2 < 0f) || (d1 < 0f && d2 > 0f)) && ((d3 > 0f && d4 < 0f) || (d3 < 0f && d4 > 0f));
     }
 
     public void KeepAlive(int node, object who)
     {
-        var j = junctions[node];
-        if (j.holders.ContainsKey(who)) j.holders[who] = Time.time;
+        Holder h;
+        if (junctions[node].holders.TryGetValue(who, out h)) h.time = Time.time;
     }
 
     public void Leave(int node, object who)
     {
         var j = junctions[node];
         j.holders.Remove(who);
-        if (j.holders.Count == 0) j.approach = -1;
+        j.waiters.Remove(who);
+    }
+
+    /// <summary>不在停止線前等了（出口塞住、轉去別的路）：不要再佔著路權讓別人等。</summary>
+    public void StopWaiting(int node, object who)
+    {
+        junctions[node].waiters.Remove(who);
     }
 
     static readonly List<object> stale = new List<object>();
     static void Purge(Junction j)
     {
+        float now = Time.time;
         stale.Clear();
         foreach (var kv in j.holders)
-            if (Time.time - kv.Value > 3f || (kv.Key is Object o && o == null)) stale.Add(kv.Key);
+            if (now - kv.Value.time > 3f || (kv.Key is Object o && o == null)) stale.Add(kv.Key);
         foreach (var s in stale) j.holders.Remove(s);
-        if (j.holders.Count == 0) j.approach = -1;
+        stale.Clear();
+        foreach (var kv in j.waiters)
+            if (now - kv.Value.seen > 0.6f || (kv.Key is Object o && o == null)) stale.Add(kv.Key);
+        foreach (var s in stale) j.waiters.Remove(s);
+    }
+
+    /// <summary>approachKey（路段 × 2 + 是否順向）進路口的行進方向（水平、單位向量）。</summary>
+    public Vector3 ApproachDir(int approachKey)
+    {
+        int e = approachKey >> 1;
+        bool fwd = (approachKey & 1) == 1;
+        if (e < 0 || e >= data.edges.Count) return Vector3.forward;
+        var p = data.edges[e].pts;
+        int n = p.Count;
+        if (n < 2) return Vector3.forward;
+        Vector3 d = fwd ? p[n - 1] - p[Mathf.Max(0, n - 3)] : p[0] - p[Mathf.Min(n - 1, 2)];
+        d.y = 0f;
+        return d.sqrMagnitude > 1e-6f ? d.normalized : Vector3.forward;
+    }
+
+    /// <summary>approachKey 那條路在路口端的半路寬。</summary>
+    public float ApproachHalfWidth(int approachKey)
+    {
+        int e = approachKey >> 1;
+        bool fwd = (approachKey & 1) == 1;
+        if (e < 0 || e >= data.edges.Count) return 4f;
+        var hw = data.edges[e].hw;
+        if (hw == null || hw.Count == 0) return 4f;
+        return fwd ? hw[hw.Count - 1] : hw[0];
     }
 
     // ───────── 到目的地的距離（給「開到某個地方」用） ─────────

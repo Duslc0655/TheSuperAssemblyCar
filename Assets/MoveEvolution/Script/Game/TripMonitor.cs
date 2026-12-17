@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
@@ -132,7 +132,9 @@ public class TripMonitor : MonoBehaviour
             {
                 r.seat = seatT[i];
                 r.seatKind = seatOwner[i].def.variant;
-                r.covered = VehicleProfile.HasRoofAbove(map, seatOwner[i].cell);
+                bool gridRoof = VehicleProfile.HasRoofAbove(map, seatOwner[i].cell);
+                r.covered = gridRoof || RoofAbovePhysical(seatOwner[i], car.transform);
+                Debug.Log("[遮雨] 座位 " + seatOwner[i].name + " → 乘客 " + r.spec.name + "：" + (r.covered ? "有遮" : "沒遮（正上方沒有車身方塊）") + (gridRoof ? "（格子判定）" : r.covered ? "（射線判定）" : ""));
                 r.visual = MakePassenger(r.seat, r.spec);
             }
             riders.Add(r);
@@ -145,7 +147,9 @@ public class TripMonitor : MonoBehaviour
                 l.box = boxes[i].transform;
                 l.boxKind = boxes[i].def.variant;
                 bool closed = l.boxKind == "Cargo_Safe" || l.boxKind == "Cargo_Dimension";   // 關起來的箱子：不淋雨、不會掉
-                l.covered = closed || VehicleProfile.HasRoofAbove(map, boxes[i].cell);
+                bool gridRoofB = VehicleProfile.HasRoofAbove(map, boxes[i].cell);
+                l.covered = closed || gridRoofB || RoofAbovePhysical(boxes[i], car.transform);
+                Debug.Log("[遮雨] 載物籃 " + boxes[i].name + " → " + l.spec.name + "：" + (l.covered ? "有遮" : "沒遮（正上方沒有車身方塊）"));
                 l.secured = closed || Equip.secure > 0;   // 「固定」配備
                 l.visual = MakeCargo(l.box, l.spec);
                 if (closed) l.visual.SetActive(false);   // 鎖在箱子裡／在異次元裡，看不到
@@ -161,6 +165,38 @@ public class TripMonitor : MonoBehaviour
     {
         foreach (var c in t.GetComponentsInChildren<Transform>(true)) if (c.name == name) return c;
         return null;
+    }
+
+    // 遮雨的第二道判斷：從座位／載物籃頂上往車頂方向打 5 條射線（中間＋四個角），
+    // 有 3 條以上打到「車子自己的其他方塊」（薄板、主體、引擎…不管哪一種）就算有遮。
+    // 格子判斷只看座位正上方那一欄，薄板偏半格、或用了別的零件當車頂就會漏掉；射線看的是實際的樣子，畫面上有蓋到就算。
+    static readonly RaycastHit[] roofHits = new RaycastHit[24];
+    static bool RoofAbovePhysical(BlockInfo part, Transform carRoot)
+    {
+        if (part == null || carRoot == null) return false;
+        Physics.SyncTransforms();
+        var col0 = part.GetComponent<Collider>();
+        if (col0 == null) return false;
+        Bounds b = col0.bounds;
+        Vector3 up = part.transform.up;
+        Vector3 rt = part.transform.right * (b.extents.x * 0.6f), fw = part.transform.forward * (b.extents.z * 0.6f);
+        Vector3 top = b.center + up * b.extents.y;
+        Vector3[] offs = { Vector3.zero, rt + fw, rt - fw, -rt + fw, -rt - fw };
+        int hit = 0;
+        foreach (var o in offs)
+        {
+            int n = Physics.RaycastNonAlloc(top + o + up * 0.01f, up, roofHits, 10f, ~0, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < n; i++)
+            {
+                var c = roofHits[i].collider;
+                if (c == null || c == col0 || !c.transform.IsChildOf(carRoot)) continue;
+                var bi = c.GetComponent<BlockInfo>();
+                if (bi == null || bi == part || bi.def == null || bi.def.IsWheel) continue;
+                hit++;
+                break;
+            }
+        }
+        return hit >= 3;
     }
 
     GameObject MakePassenger(Transform seat, PassengerSpec p)
@@ -394,8 +430,8 @@ public class TripMonitor : MonoBehaviour
             return;
         }
 
-        // 抵達終點：進到終點範圍、速度低於 18 km/h
-        if (level.AtGoal() && Mathf.Abs(Speed) < 5f)
+        // 抵達終點：車子一碰到綠圈就立刻成功（不用減速、不用等）
+        if (level.AtGoal())
             level.Finish(true, FailKind.None, "");
     }
 

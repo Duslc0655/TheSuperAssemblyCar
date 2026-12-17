@@ -248,6 +248,16 @@ public class LevelHud : MonoBehaviour
 
     // ───────── 失敗運鏡 ─────────
 
+    /// <summary>過場演出（小孩反擊）開始時先把 HUD 收起來。</summary>
+    public void HideForCutscene()
+    {
+        foreach (var g in hudParts) if (g != null) g.SetActive(false);
+        var city = transform.Find("CityTestDriveCanvas");
+        if (city != null) { var c = city.GetComponent<Canvas>(); if (c != null) c.enabled = false; }
+        if (level.Car != null) level.Car.showHud = false;
+        if (mapCam != null) mapCam.enabled = false;
+    }
+
     void BeginFailCinematic()
     {
         failCine = true;
@@ -331,9 +341,8 @@ public class LevelHud : MonoBehaviour
             gearPageShown = true;
             if (diagBtn != null) diagBtn.gameObject.SetActive(false);
             if (funny != null) funny.SetVisible(false);
-            GearUi.FailPage(canvas.transform, level.GearsLeft,
-                () => { if (diagBtn != null) diagBtn.gameObject.SetActive(true); ToggleResult(); },
-                TestDriveSession.RestartCommission);
+            GearUi.FailPage(canvas.transform, level.GearsLeft, level.GearBroke,
+                () => { if (diagBtn != null) diagBtn.gameObject.SetActive(true); ToggleResult(); });
             return;
         }
         if (resultPanel == null) BuildResult();
@@ -370,7 +379,7 @@ public class LevelHud : MonoBehaviour
 
         string stars = level.Success ? new string('★', level.Stars) + new string('☆', 3 - level.Stars) : "差評";
         string sub = stars + "　　符合度 " + Mathf.RoundToInt(level.Spec.matchPercent) + "%　　+" + level.PointsGained + " 點" +
-                     (level.Bonus > 0 ? "（bonus " + level.Bonus + "）" : "") + "　　點數 " + PlayerProgress.Points + "　口碑 " + PlayerProgress.Reputation;
+                     (level.Bonus > 0 ? "（bonus " + level.Bonus + "）" : "") + (level.ChallengeBonus > 0 ? "（齒輪挑戰 +" + level.ChallengeBonus + "）" : "") + "　　點數 " + PlayerProgress.Points + "　口碑 " + PlayerProgress.Reputation;
         var s = UiKit.Label(pr, "Sub", sub, 28, FontStyle.Bold, new Color(0.85f, 0.55f, 0.05f));
         UiKit.Anchor(s.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -86f), new Vector2(1000f, 40f));
 
@@ -421,16 +430,15 @@ public class LevelHud : MonoBehaviour
             AddButton(pr, "下一位委託人", new Vector2(350f, 36f), new Color(0.13f, 0.45f, 0.26f), () => TestDriveSession.BackToFactory(true));
     }
 
-    /// <summary>回車廠：委託失敗後要先確認（消耗 1 或 0 個齒輪）；過關、自由試駕直接回去。</summary>
+    /// <summary>回車廠：委託失敗後要先確認（消耗 1 或 0 個齒輪，用完就不再扣）；過關、自由試駕直接回去。</summary>
     void ReturnToFactory()
     {
         var c = level.commission;
         if (level.Success || c == null) { TestDriveSession.BackToFactory(false); return; }
         GearUi.Confirm(canvas.transform, PlayerProgress.Gears(c.id), PlayerProgress.ReturnCost(c.id), () =>
         {
-            int left = PlayerProgress.SpendReturn(c.id);
-            if (left <= 0) TestDriveSession.RestartCommission();
-            else TestDriveSession.BackToFactory(false);
+            PlayerProgress.SpendReturn(c.id);   // 齒輪用完也不會重來，照常回車廠
+            TestDriveSession.BackToFactory(false);
         }, null);
     }
 

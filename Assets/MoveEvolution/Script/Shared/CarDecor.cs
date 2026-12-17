@@ -1,11 +1,11 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
-/// 車子的外觀（只影響樣子，不影響性能和物理）：車漆顏色＋車身兩側的貼紙。
-/// 存在藍圖裡（CarBlueprint.paint / sticker），所以開到城市也一樣。
-///   車漆：只塗「主體」；方塊整塊換色，美術模型只換名字有 Paint 的材質。
-///   貼紙：貼在最右邊、最左邊那一排主體的中間，兩側各一張。圖案先用 IconKit 的圖示，之後美術畫好再換。
+/// 車子的外觀（只影響樣子，不影響性能和物理）：車漆顏色＋貼紙。
+/// 每一塊主體、薄板自己記（BlockInfo.paint / stickers，存在藍圖的 BlueprintBlock 裡），所以開到城市也一樣。
+///   車漆：車廠用刷子一塊一塊塗；方塊整塊換色，美術模型只換名字有 Paint 的材質。
+///   貼紙：貼在玩家點的那一面中間（每一面最多一張）。圖案先用 IconKit 的圖示，之後美術畫好再換。
 /// 由車廠組裝畫面（AssemblyHud 的「外觀」分頁）設定，GridBuilder 和 VehicleFactory 會呼叫 Apply。
 /// </summary>
 public static class CarDecor
@@ -43,11 +43,11 @@ public static class CarDecor
 
     public static Color PaintColor(int i) { return Paints[Mathf.Clamp(i, 0, Paints.Length - 1)]; }
 
-    public static void Apply(Dictionary<Vector3Int, GameObject> blocks, int paint, int sticker, float cellSize, Equipment equip = null)
+    public static void Apply(Dictionary<Vector3Int, GameObject> blocks, float cellSize, Equipment equip = null)
     {
         if (blocks == null) return;
-        CarShell.Apply(blocks, cellSize, equip);   // 先換車殼外觀（含配備），車漆才會塗到車殼上
-        var bodies = new List<Vector3Int>();
+        CarShell.Apply(blocks, cellSize, equip);   // 先換車殼外觀（含配備、每一塊的材質），車漆才會塗到車殼上
+        Color? trailCol = null;
         foreach (var kv in blocks)
         {
             if (kv.Value == null) continue;
@@ -55,89 +55,55 @@ public static class CarDecor
             for (int i = kv.Value.transform.childCount - 1; i >= 0; i--)
             {
                 var ch = kv.Value.transform.GetChild(i);
-                if (ch.name == StickerName) Object.Destroy(ch.gameObject);
+                if (ch.name == StickerName) { ch.SetParent(null); Object.Destroy(ch.gameObject); }
             }
             var info = kv.Value.GetComponent<BlockInfo>();
             if (info == null || info.def == null || !info.def.IsBodyLike) continue;
-            if (info.def.type == PartType.Body) bodies.Add(kv.Key);   // 貼紙只貼在完整的主體上
 
+            int paint = Mathf.Clamp(info.paint, 0, Paints.Length - 1);
+            if (paint > 0 && trailCol == null) trailCol = PaintColor(paint);
             var pv = kv.Value.GetComponent<PartVisual>();
-            if (pv == null) continue;
-            // 果凍、玻璃：塗了車漆也要保留透明度
-            Color pc = PaintColor(paint);
-            int mt = EquipmentCatalog.MatOf(equip);
-            if (mt == 4) pc.a = 0.72f; else if (mt == 5) pc.a = 0.32f;
-            if (pv.IsModel) pv.SetPaint(paint > 0 ? pc : (Color?)null);   // 模型：只塗車漆材質
-            else pv.SetBase(paint > 0 ? PaintColor(paint) : info.def.color);
+            if (pv != null)
+            {
+                // 果凍、玻璃：塗了車漆也要保留透明度
+                Color pc = PaintColor(paint);
+                int mt = EquipmentCatalog.ClampMat(info.mat);
+                if (mt == 4) pc.a = 0.72f; else if (mt == 5) pc.a = 0.32f;
+                if (pv.IsModel) pv.SetPaint(paint > 0 ? pc : (Color?)null);   // 模型：只塗車漆材質
+                else pv.SetBase(paint > 0 ? PaintColor(paint) : info.def.color);
+            }
+
+            if (info.stickers != null)
+                for (int f = 0; f < 6 && f < info.stickers.Length; f++)
+                    if (info.stickers[f] > 0 && info.stickers[f] < Stickers.Length) Place(kv.Value, info, f, info.stickers[f], cellSize);
         }
 
-        // 流彩大尾翼：光尾跟著車漆顏色
-        Color trailCol = paint > 0 ? PaintColor(paint) : new Color(0.75f, 0.75f, 0.80f);
+        // 流彩大尾翼：光尾跟著車漆顏色（車上第一個有塗的顏色）
+        Color tc = trailCol ?? new Color(0.75f, 0.75f, 0.80f);
         foreach (var kv in blocks)
             if (kv.Value != null)
-                foreach (var rt in kv.Value.GetComponentsInChildren<RainbowTrail>(true)) rt.paintColor = trailCol;
-
-        if (sticker <= 0 || sticker >= Stickers.Length || bodies.Count == 0) return;
-        // 每一格被誰佔住（主體是 2×2×2）
-        var occ = new Dictionary<Vector3Int, GameObject>();
-        foreach (var kv in blocks)
-        {
-            if (kv.Value == null) continue;
-            var bi = kv.Value.GetComponent<BlockInfo>();
-            foreach (var c in PartDef.Cells(kv.Key, bi != null ? bi.size : Vector3Int.one)) occ[c] = kv.Value;
-        }
-        int minX = int.MaxValue, maxX = int.MinValue;
-        foreach (var a in bodies)
-        {
-            var sz = blocks[a].GetComponent<BlockInfo>().size;
-            minX = Mathf.Min(minX, a.x); maxX = Mathf.Max(maxX, a.x + sz.x - 1);
-        }
-        Place(blocks, occ, bodies, maxX, +1, sticker, cellSize);
-        Place(blocks, occ, bodies, minX, -1, sticker, cellSize);
+                foreach (var rt in kv.Value.GetComponentsInChildren<RainbowTrail>(true)) rt.paintColor = tc;
     }
 
-    // 最外面（x == edge）那一排主體裡，挑最靠近中間（前後、上下）的一塊，貼在朝外（side）那一面
-    static void Place(Dictionary<Vector3Int, GameObject> blocks, Dictionary<Vector3Int, GameObject> occ, List<Vector3Int> bodies, int edge, int side, int sticker, float cellSize)
+    /// <summary>在這一塊的第 face 面（BlockInfo.FaceDirs）中間貼一張貼紙，朝外。</summary>
+    static void Place(GameObject host, BlockInfo info, int face, int sticker, float cellSize)
     {
-        var cand = new List<Vector3Int>();
-        Vector3 avg = Vector3.zero;
-        foreach (var a in bodies)
-        {
-            var sz = blocks[a].GetComponent<BlockInfo>().size;
-            int outer = side > 0 ? a.x + sz.x - 1 : a.x;
-            if (outer != edge) continue;
-            // 外面還有零件擋著就不貼
-            bool blocked = false;
-            for (int y = 0; y < sz.y && !blocked; y++)
-                for (int z = 0; z < sz.z && !blocked; z++)
-                    if (occ.ContainsKey(new Vector3Int(edge + side, a.y + y, a.z + z))) blocked = true;
-            if (blocked) continue;
-            cand.Add(a);
-            avg += blocks[a].transform.localPosition;
-        }
-        if (cand.Count == 0) return;
-        avg /= cand.Count;
-        Vector3Int best = default; float bestD = float.MaxValue;
-        foreach (var a in cand)
-        {
-            var go = blocks[a];
-            float d = (go.transform.localPosition - avg).sqrMagnitude - a.y * 0.001f;
-            var sh = go.transform.Find("Shell");
-            if (sh != null && sh.GetComponentsInChildren<Transform>(true) is Transform[] all)
-                foreach (var t in all) if (t.name == CarShell.SideGlassName) { d += 1000f; break; }   // 側面是車窗，優先貼車門
-            if (d < bestD) { bestD = d; best = a; }
-        }
-
-        var host = blocks[best];
-        var bsz = host.GetComponent<BlockInfo>().size;
         var sprite = IconKit.Get(Stickers[sticker]);
+        if (sprite == null) return;
+        Vector3Int d = BlockInfo.FaceDirs[face];
+        Vector3 n = new Vector3(d.x, d.y, d.z);
+        Vector3 sz = new Vector3(info.size.x, info.size.y, info.size.z);
+        float half = Mathf.Abs(Vector3.Dot(n, sz)) * 0.5f;
+        // 這一面的寬、高（另外兩軸）
+        float a = d.x != 0 ? sz.y : sz.x;
+        float b = d.z != 0 ? sz.y : sz.z;
         var g = new GameObject(StickerName);
         g.transform.SetParent(host.transform, false);
-        g.transform.localPosition = new Vector3(side * (bsz.x * 0.5f + 0.01f) * cellSize, 0f, 0f);
-        // 圖案朝外：sprite 的正面（-Z 看過去）要對著車外
-        g.transform.localRotation = Quaternion.LookRotation(new Vector3(-side, 0f, 0f), Vector3.up);
+        g.transform.localPosition = n * (half * cellSize + 0.012f);
+        // 圖案朝外：sprite 的正面（-Z 看過去）要對著外面；上下兩面用車頭方向當「上」
+        g.transform.localRotation = Quaternion.LookRotation(-n, d.y != 0 ? Vector3.forward : Vector3.up);
         float w = Mathf.Max(0.01f, sprite.bounds.size.x);
-        g.transform.localScale = Vector3.one * (0.9f * Mathf.Min(bsz.y, bsz.z) * cellSize / w);
+        g.transform.localScale = Vector3.one * (0.85f * Mathf.Min(a, b) * cellSize / w);
         var sr = g.AddComponent<SpriteRenderer>();
         sr.sprite = sprite;
         sr.color = StickerColors[sticker];

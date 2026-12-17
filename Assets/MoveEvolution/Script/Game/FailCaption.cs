@@ -171,7 +171,7 @@ public class FailCaption : MonoBehaviour
             case FailKind.CargoBroken: return FirstCargoFailed() + " 被震壞了";
             case FailKind.CargoWet: return FirstCargoFailed() + " 淋濕損壞";
             case FailKind.Flipped: return "翻車";
-            case FailKind.HitPedestrian: return "撞到行人";
+            case FailKind.HitPedestrian: return level.KidCounter ? "車子被小孩打爛了" : "撞到行人";
             case FailKind.CarBroken: return "車子解體";
             case FailKind.Fell: return "掉出地圖";
         }
@@ -222,6 +222,11 @@ public class FailCaption : MonoBehaviour
                 l.Add("重心：「我太高了，我知道。」");
                 break;
             case FailKind.HitPedestrian:
+                if (level.KidCounter)   // 1/3 彩蛋：小孩反擊，只出這一句
+                {
+                    l.Add("小孩：「對不起，我爸爸暑假帶我去學跆拳道。」");
+                    break;
+                }
                 l.Add("小孩沒事，但你的評價有事");
                 l.Add("躲雨的小孩跑得比你煞車快");
                 break;

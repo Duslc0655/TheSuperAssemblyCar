@@ -568,6 +568,7 @@ public class FactoryMenu : MonoBehaviour
             if (info != null) parts.Add(info.def);
         }
         parts.AddRange(EquipmentCatalog.Defs(builder.equip));
+        parts.AddRange(EquipmentCatalog.MatDefs(builder.Blocks));
         var o = OrderBook.Current;
         string t = OrderText.Checklist(o, OrderCheck.Evaluate(o, parts));
         if (reqText.text != t) reqText.text = t;

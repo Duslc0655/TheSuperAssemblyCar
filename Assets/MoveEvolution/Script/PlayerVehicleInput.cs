@@ -22,18 +22,13 @@ public class PlayerVehicleInput : MonoBehaviour
         float brake = GameInput.Brake;
         bool handbrake = GameInput.Handbrake;
 
-        // 街機搖桿：按左／右的那一下車頭轉 90 度、按下（倒車鍵）的那一下迴轉 180 度；不倒車、方向盤不轉
+        // 街機搖桿：搓 ↓↘→＋攻擊鍵 → 波動拳；＋兩個攻擊鍵一起按 → OD 波動拳（開車照常，方向盤跟一般的一樣）
         var drv = vehicle as VehicleDriver;
-        if (drv != null && drv.arcadeSteer)
+        if (drv != null && drv.hadouken)
         {
-            int dir = steer > 0.5f ? 1 : steer < -0.5f ? -1 : 0;
-            if (dir != 0 && dir != lastArcadeDir) drv.ArcadeTurn(90f * dir);
-            lastArcadeDir = dir;
-            bool down = back > 0.5f;
-            if (down && !lastArcadeDown) drv.ArcadeTurn(180f);
-            lastArcadeDown = down;
-            vehicle.SetInput(throttle, 0f, brake, handbrake);
-            return;
+            if (motion == null) motion = new HadoukenMotion();
+            var shot = motion.Update();
+            if (shot != HadoukenMotion.Shot.None) Hadouken.Fire(drv, shot == HadoukenMotion.Shot.OD);   // OD：兩個攻擊鍵一起按
         }
 
         if (back > 0f)
@@ -45,8 +40,7 @@ public class PlayerVehicleInput : MonoBehaviour
         vehicle.SetInput(throttle, steer, brake, handbrake);
     }
 
-    int lastArcadeDir;
-    bool lastArcadeDown;
+    HadoukenMotion motion;
 
     float ForwardSpeed()
     {

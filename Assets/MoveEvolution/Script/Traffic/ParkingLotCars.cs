@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 using UnityEngine.SceneManagement;
 
 /// <summary>
@@ -24,7 +24,7 @@ public static class ParkingLotCars
                                       new Spot(-135.46f, 60.18f, B, 0.07f), new Spot(-136.91f, 49.27f, B, 0.07f) }),
         ("Factory_Cars_car4", new[] { new Spot(-107.66f, 21.47f, A, 0.12f), new Spot(-117.97f, 22.84f, A, 0.12f),
                                       new Spot(-130.86f, 24.56f, A, 0.12f), new Spot(-137.64f, 43.82f, B, 0.07f) }),
-        ("Factory_Cars_car5", new[] { new Spot(-102.51f, 20.78f, A, 0.12f), new Spot(-115.39f, 22.50f, A, 0.12f), new Spot(-128.28f, 24.22f, A, 0.12f),
+        ("Factory_Cars_car5", new[] { /* 最右邊（大門旁）那格拿掉：會卡進灰色方塊物件裡 */ new Spot(-115.39f, 22.50f, A, 0.12f), new Spot(-128.28f, 24.22f, A, 0.12f),
                                       new Spot(-138.59f, 25.59f, A, 0.12f), new Spot(-136.18f, 54.72f, B, 0.07f) }),
     };
 

@@ -220,6 +220,8 @@ public class FailCaption : MonoBehaviour
                 l.Add(wind ? "陣風一吹，像紙箱一樣倒了" : "轉彎太急，甩成陀螺");
                 l.Add(Client + "：「我是叫你轉彎，不是翻身。」");
                 l.Add("重心：「我太高了，我知道。」");
+                if (level.commission != null && level.commission.vehicleClass == VehicleClass.Motorcycle)
+                    l.Add("咦，好像會外拋耶");   // 機車翻車限定
                 break;
             case FailKind.HitPedestrian:
                 if (level.KidCounter)   // 1/3 彩蛋：小孩反擊，只出這一句

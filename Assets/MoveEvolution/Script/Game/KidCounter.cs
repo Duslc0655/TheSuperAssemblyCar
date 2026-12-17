@@ -16,8 +16,8 @@ using UnityEngine.Rendering.Universal;
 ///   1.30 ~ 1.48  鏡 4：另一側遠景，蓄力到底（1.36）→ 0.12 秒往前轟出重拳（整個膠囊往前撲、轉回來、拉長）
 ///   1.48         打擊幀（漫畫的 impact frame）：整個世界一瞬間變成白底黑線（去色＋最大對比＋過曝，只剩描邊和陰影是黑的），
 ///                從拳頭往外炸出黑色集中線；白 2 格 → 全黑 → 白 2 格 → 紅 → 淡掉。黑紅閃電劈 0.45 秒；時間回正常、車子炸開
-///   1.60 ~ 2.80  慢動作 0.3 倍看零件飛散，鏡頭慢慢拉遠
-///   2.80         時間回正常、還原鏡頭 → LevelRunner.FinishKidCounter（接一般失敗運鏡）
+///   1.60 ~ 2.80  慢動作 0.3 倍看零件飛散；鏡頭停在出拳那一鏡不動，只轉頭追著飛走的車身
+///   2.80         時間回正常 → LevelRunner.FinishKidCounter（失敗運鏡用「原地不動」模式：鏡頭不移動，只轉頭看車，直到大字卡之後）
 /// 每次切鏡：白光閃一下（0.08 秒）＋鏡頭震一下＋慢慢推近。
 /// </summary>
 [DefaultExecutionOrder(1000)]
@@ -76,9 +76,8 @@ public class KidCounter : MonoBehaviour
     UniversalAdditionalCameraData camData;
     bool postWasOn;
     int impactShown = -1;
-    readonly List<LineRenderer> bolts = new List<LineRenderer>();
-    Light boltLight;
-    float boltTimer;
+    BlackFlashFx flashFx;          // 黑閃閃電（在 BlackFlashLab 調好的）
+    BlackFlashSparks flashSparks;  // 黑底紅邊的噴濺粒子
 
     public static void Play(LevelRunner lv, Transform kid, string detail)
     {
@@ -91,6 +90,7 @@ public class KidCounter : MonoBehaviour
     void Begin()
     {
         level.HoldFinish = true;   // 演出中其他失敗（乘客被甩、車子壞）先不算，最後統一算「被小孩打爛」
+        level.BeginFailFade();     // 導航線、路面的事件提示圈馬上開始淡掉
         if (level.Hud != null) level.Hud.HideForCutscene();
         if (level.Car != null) level.Car.SetInput(0f, 0f, 1f, true);
 
@@ -259,18 +259,14 @@ public class KidCounter : MonoBehaviour
         if (!punched && t >= PunchAt) Punch();
         if (punched)
         {
-            // 慢動作：鏡頭慢慢拉遠、看著飛出去的車
-            // 鏡頭以小孩為主，只稍微往飛走的車那邊帶（車最多算到 8 m 外），小孩一直留在畫面裡
+            // 打完：鏡頭位置釘在出拳那一鏡（不移動、不縮放），只有朝向跟著飛走的車身轉，
+            // 玩家就看到車從小孩打出去的方向噴走。車身跑到地面以下、離太遠（地圖外）、太貼鏡頭或不見了 → 不理它，維持上一個朝向
             Transform body = level.Car != null ? level.Car.VehicleTransform : null;
-            Vector3 lookWant = punchLook;
-            if (body != null && body.gameObject.activeInHierarchy)
-                lookWant = K + Vector3.ClampMagnitude(body.position - K, 8f) * 0.35f + Vector3.up * 0.4f;
-            camLook = Vector3.Lerp(camLook, lookWant, 1f - Mathf.Exp(-2.5f * dt));
-            Vector3 back = camPos - camLook; back.y = 0f;
-            if (back.sqrMagnitude > 1e-4f && back.magnitude < 9f) camPos += back.normalized * 1.2f * dt;   // 慢慢退後，最遠 9 m
-            camFov = Mathf.Lerp(camFov, 55f, 1f - Mathf.Exp(-1.5f * dt));
+            if (body != null && body.gameObject.activeInHierarchy && CarLookable(body.position)) trackLook = body.position;
+            camLook = Vector3.Lerp(camLook, trackLook, 1f - Mathf.Exp(-8f * dt));
             if (t > PunchAt + 0.12f && Time.timeScale > AfterScale + 0.01f && t < SlowEnd) SetTime(AfterScale);
-            Bolts(dt);
+            if (flashFx != null) flashFx.timeScale = DebugSpeed;
+            if (flashSparks != null) flashSparks.timeScale = DebugSpeed;
         }
         else
         {
@@ -374,41 +370,28 @@ public class KidCounter : MonoBehaviour
     void Punch()
     {
         punched = true;
+        trackLook = camLook;
         ImpactFrame(1);   // 打中的那一格就是白底黑線
         shake = 0.35f;
         SetTime(1f);
         var car = level.Car;
         if (car != null) car.BlowApart(contact, d * 18f + Vector3.up * 9f);
-        BuildBolts();
+        SpawnBlackFlash();
     }
 
-    // ───────── 黑閃：黑紅閃電從拳頭往外劈 ─────────
+    // ───────── 黑閃：閃電＋噴濺粒子（BlackFlashFx / BlackFlashSparks）─────────
 
-    void BuildBolts()
+    void SpawnBlackFlash()
     {
-        for (int i = 0; i < 7; i++)
-        {
-            bool red = i % 2 == 1;
-            var go = new GameObject(red ? "BoltRed" : "BoltBlack");
-            go.transform.SetParent(transform, false);
-            var lr = go.AddComponent<LineRenderer>();
-            lr.positionCount = 8;
-            lr.useWorldSpace = true;
-            lr.widthMultiplier = red ? 0.05f : 0.13f;
-            lr.sharedMaterial = red ? LevelFx.Unlit(new Color(1f, 0.08f, 0.1f)) : BlackMat();   // 黑的不能被霧染色，用不吃霧的材質
-            lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            lr.numCapVertices = 2;
-            bolts.Add(lr);
-        }
-        var lg = new GameObject("BlackFlashLight");
-        lg.transform.SetParent(transform, false);
-        lg.transform.position = contact;
-        boltLight = lg.AddComponent<Light>();
-        boltLight.type = LightType.Point;
-        boltLight.color = new Color(1f, 0.1f, 0.12f);
-        boltLight.range = 12f;
-        boltLight.intensity = 14f;
-        Reroll();
+        // 不掛在 KidCounter 底下：演出結束（2.8 秒）時粒子可能還在飛，讓它自己播完
+        var go = new GameObject("BlackFlash");
+        flashFx = go.AddComponent<BlackFlashFx>();
+        flashSparks = go.AddComponent<BlackFlashSparks>();
+        flashFx.timeScale = DebugSpeed;
+        flashSparks.timeScale = DebugSpeed;
+        flashFx.Play(contact, d);
+        flashSparks.Play(contact, d);
+        Destroy(go, Mathf.Max(flashFx.life, flashSparks.lifetime.y) / Mathf.Max(DebugSpeed, 0.01f) + 0.5f);   // 遊戲時間；慢動作時只會留更久
     }
 
     static Material blackMat;
@@ -420,30 +403,6 @@ public class KidCounter : MonoBehaviour
         blackMat.color = Color.black;
         blackMat.renderQueue = 3100;   // 畫在雨、粒子上面
         return blackMat;
-    }
-
-    void Reroll()
-    {
-        foreach (var lr in bolts)
-        {
-            Vector3 dir = (d * Random.Range(0.3f, 1f) + Random.onUnitSphere).normalized;
-            float len = Random.Range(1.2f, 2.6f);
-            Vector3 p = contact;
-            for (int i = 0; i < lr.positionCount; i++)
-            {
-                lr.SetPosition(i, p);
-                p += dir * (len / (lr.positionCount - 1)) + Random.insideUnitSphere * 0.18f;
-            }
-        }
-    }
-
-    void Bolts(float dt)
-    {
-        float age = t - PunchAt;
-        bool on = age < 0.45f;
-        foreach (var lr in bolts) if (lr != null) lr.enabled = on && Random.value > 0.15f;   // 一閃一閃
-        if (on) { boltTimer -= dt; if (boltTimer <= 0f) { boltTimer = 0.04f; Reroll(); } }
-        if (boltLight != null) boltLight.intensity = Mathf.Max(0f, 14f * (1f - age / 0.6f)) * (Random.value > 0.2f ? 1f : 0.3f);
     }
 
     // ───────── 鏡頭 ─────────
@@ -462,6 +421,17 @@ public class KidCounter : MonoBehaviour
 
     float side0 = 1f;
     Vector3 punchLook;
+    Vector3 trackLook;   // 打完後鏡頭要看的點（車身，最後一個合理的位置）
+
+    // 車身的位置能不能拿來當鏡頭看的點：不在地面以下、沒飛出地圖、沒貼到鏡頭上
+    bool CarLookable(Vector3 p)
+    {
+        if (float.IsNaN(p.x) || float.IsNaN(p.y) || float.IsNaN(p.z) || float.IsInfinity(p.x) || float.IsInfinity(p.y) || float.IsInfinity(p.z)) return false;
+        if (p.y < feet.y - 0.3f) return false;                 // 掉到地面以下
+        if ((p - K).sqrMagnitude > 80f * 80f) return false;     // 飛出地圖 / 太遠
+        if ((p - camPos).sqrMagnitude < 1.5f * 1.5f) return false;   // 太貼鏡頭，朝向會亂甩
+        return true;
+    }
 
     // 左右兩側都試：offset 是「右側」的位置，鏡像到左側比一比，挑不會被建築擋住、離得比較遠的那邊
     // prefer：只要那一側至少有這麼多公尺空間，就直接用 offset 給的那一側
@@ -502,11 +472,19 @@ public class KidCounter : MonoBehaviour
         if (ended) return;
         ended = true;
         SetTime(1f);
-        if (cam != null) cam.fieldOfView = fov0;
         if (camData != null) camData.renderPostProcessing = postWasOn;
-        if (orbit != null) orbit.enabled = true;
-        if (brain != null) brain.enabled = true;
+        // 交棒給失敗運鏡的「原地不動」模式：鏡頭留在這裡、FOV 不變，只轉頭看飛走的車（不再繞圈、靠過去）
+        FailCinematic.PendingStay = new FailCinematic.StayPut { groundY = feet.y, origin = K, brain = brain, fov0 = fov0 };
         if (level != null) level.FinishKidCounter(detail);
+        bool held = FailCinematic.StayActive;
+        FailCinematic.PendingStay = null;
+        if (!held)
+        {
+            // 失敗運鏡沒接手（例如車子不見了）：照原本的方式還原鏡頭
+            if (cam != null) cam.fieldOfView = fov0;
+            if (orbit != null) orbit.enabled = true;
+            if (brain != null) brain.enabled = true;
+        }
         Destroy(gameObject);
     }
 

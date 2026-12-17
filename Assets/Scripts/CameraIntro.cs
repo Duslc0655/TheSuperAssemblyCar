@@ -12,13 +12,14 @@ public class CameraIntro : MonoBehaviour
     public Camera cam;
 
     [Header("全景")]
-    [Tooltip("環繞全景的秒數")] public float panoramaSeconds = 5f;
-    [Tooltip("全景期間繞城市轉幾度")] public float orbitDegrees = 70f;
+    [Tooltip("鏡頭繞城市的速度（度/秒）：開始畫面和按下開始後都用這個速度，越小越慢")] public float orbitSpeed = 4f;
+    [Tooltip("按下開始後，繼續繞幾秒才飛去車廠")] public float panoramaSeconds = 5f;
+    [Tooltip("（沒有開始畫面時）全景起點在車廠那一側往回幾度")] public float orbitDegrees = 20f;
     [Tooltip("高度 = 城市半徑 × 此值")] public float heightFactor = 0.8f;
     [Tooltip("水平距離 = 城市半徑 × 此值")] public float distanceFactor = 1.0f;
 
     [Header("飛到車廠正面")]
-    public float flySeconds = 4f;
+    [Tooltip("飛到車廠的基本秒數；離得越遠會自動拉長（最多 ×2.5），速度不會變快")] public float flySeconds = 5f;
     public string factoryBuilding = "Factory_Hall";
     public string factoryFront = "Factory_Parking";
     [Tooltip("鏡頭離廠房正面多遠 (m)")] public float frontDistance = 30f;
@@ -35,6 +36,8 @@ public class CameraIntro : MonoBehaviour
     Vector3 center;
     float radius = 250f;
     bool skip;
+    bool idle;        // 開始畫面期間一直繞圈
+    float curDeg;     // 目前繞到的角度
 
     void Awake()
     {
@@ -45,12 +48,26 @@ public class CameraIntro : MonoBehaviour
         // 開始畫面期間，鏡頭先停在全景起點（被灰布蓋住）
         float endDeg, startDeg;
         GetOrbitRange(out startDeg, out endDeg);
+        curDeg = startDeg;
         cam.transform.position = OrbitPos(startDeg);
         cam.transform.LookAt(center);
     }
 
+    /// <summary>開始畫面期間讓鏡頭在城市上空持續繞圈，按下開始後 Play() 會無縫接下去。</summary>
+    public void StartIdle()
+    {
+        if (!enabled || IsPlaying) return;
+        idle = true;
+    }
+
     void Update()
     {
+        if (idle && !IsPlaying)
+        {
+            curDeg += orbitSpeed * Time.deltaTime;
+            cam.transform.position = OrbitPos(curDeg);
+            cam.transform.LookAt(center);
+        }
         if (!IsPlaying || !allowSkip) return;
 #if ENABLE_INPUT_SYSTEM
         bool pressed = (Keyboard.current != null && Keyboard.current.anyKey.wasPressedThisFrame)
@@ -78,13 +95,14 @@ public class CameraIntro : MonoBehaviour
         float startDeg, endDeg;
         GetOrbitRange(out startDeg, out endDeg);
 
-        // 1) 全景環繞
+        // 1) 全景環繞：從目前角度用同樣的慢速繼續繞 panoramaSeconds 秒（不加速）
+        idle = false;
         float t = 0f;
         while (t < panoramaSeconds && !skip)
         {
             t += Time.deltaTime;
-            float k = Mathf.Clamp01(t / panoramaSeconds);
-            cam.transform.position = OrbitPos(Mathf.Lerp(startDeg, endDeg, k));
+            curDeg += orbitSpeed * Time.deltaTime;
+            cam.transform.position = OrbitPos(curDeg);
             cam.transform.LookAt(center);
             yield return null;
         }
@@ -94,11 +112,14 @@ public class CameraIntro : MonoBehaviour
         {
             Vector3 p0 = cam.transform.position;
             Vector3 mid = Vector3.Lerp(p0, frontPos, 0.5f) + Vector3.up * radius * 0.1f;
+            // 從城市另一頭飛過來距離比較長：時間跟著拉長，速度維持差不多
+            float refDist = Mathf.Max(1f, Vector3.Distance(OrbitPos(endDeg), frontPos));
+            float flyDur = flySeconds * Mathf.Clamp(Vector3.Distance(p0, frontPos) / refDist, 1f, 2.5f);
             t = 0f;
-            while (t < flySeconds && !skip)
+            while (t < flyDur && !skip)
             {
                 t += Time.deltaTime;
-                float k = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / flySeconds));
+                float k = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / flyDur));
                 Vector3 a = Vector3.Lerp(p0, mid, k);
                 Vector3 b = Vector3.Lerp(mid, frontPos, k);
                 cam.transform.position = Vector3.Lerp(a, b, k);

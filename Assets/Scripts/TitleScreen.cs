@@ -27,12 +27,20 @@ public class TitleScreen : MonoBehaviour
     public Color buttonColor = new Color(0.22f, 0.22f, 0.22f, 1f);
     public float fadeSeconds = 0.8f;
 
+    [Header("背景")]
+    [Tooltip("開啟：背景是城市上空繞圈的模糊畫面；關閉：舊的米白紙／灰布")] public bool scenicBackground = true;
+    [Tooltip("按下開始後模糊淡掉的秒數")] public float blurClearSeconds = 1.2f;
+    [Tooltip("模糊層數（建議 3～6），越多越糊")] public int blurLevels = 4;
+    [Tooltip("模糊強度（建議 0.8～2），越大越糊")] public float blurStrength = 1.2f;
+    [Tooltip("模糊畫面的顏色（調暗一點標題比較清楚）")] public Color blurTint = new Color(0.9f, 0.9f, 0.9f, 1f);
+
     [Header("開始後")]
     public CameraIntro cameraIntro;
 
     CanvasGroup group;
     Font font;
     Text pressText;      // 「按任意鍵進入遊戲」（會閃）
+    TitleBlur blur;
     bool started;
 
     void Awake()
@@ -46,6 +54,12 @@ public class TitleScreen : MonoBehaviour
             gameObject.AddComponent<FactoryEntrance>().cameraIntro = cameraIntro;
         EnsureEventSystem();
         Build();
+        if (scenicBackground)
+        {
+            Camera c = cameraIntro != null && cameraIntro.cam != null ? cameraIntro.cam : Camera.main;
+            blur = TitleBlur.Create(c, transform, 99, blurLevels, blurStrength, blurTint);   // 在標題 (100) 底下
+            if (cameraIntro != null) cameraIntro.StartIdle();
+        }
     }
 
     static void EnsureEventSystem()
@@ -87,9 +101,12 @@ public class TitleScreen : MonoBehaviour
         group = canvasGO.GetComponent<CanvasGroup>();
 
         // 灰色布幕
-        var cloth = NewUI("Cloth", canvasGO.transform);
-        Stretch(cloth);
-        cloth.gameObject.AddComponent<Image>().color = clothColor;
+        if (!scenicBackground)
+        {
+            var cloth = NewUI("Cloth", canvasGO.transform);
+            Stretch(cloth);
+            cloth.gameObject.AddComponent<Image>().color = clothColor;
+        }
 
         // 標題（有 Logo 就用圖）
         if (!AddLogo(canvasGO.transform))
@@ -116,9 +133,12 @@ public class TitleScreen : MonoBehaviour
         var root = canvas.transform;
 
         // 紙（分格框由 UiKit 的 ComicFrame 蓋在最上層）
-        var paper = NewUI("Paper", root);
-        Stretch(paper);
-        paper.gameObject.AddComponent<Image>().color = new Color(0.99f, 0.93f, 0.78f, 1f);
+        if (!scenicBackground)
+        {
+            var paper = NewUI("Paper", root);
+            Stretch(paper);
+            paper.gameObject.AddComponent<Image>().color = new Color(0.99f, 0.93f, 0.78f, 1f);
+        }
 
         // 標題 Logo（取代爆炸星星＋文字標題＋紅標籤）
         if (!AddLogo(root))
@@ -218,6 +238,7 @@ public class TitleScreen : MonoBehaviour
     {
         yield return null;   // 等一格：同一個按鍵不要又被開場運鏡當成「跳過」
         if (cameraIntro != null) cameraIntro.Play();
+        if (blur != null) blur.Clear(blurClearSeconds);
         float t = 0f;
         while (t < fadeSeconds)
         {

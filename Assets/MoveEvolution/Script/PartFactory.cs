@@ -72,7 +72,7 @@ public static class PartFactory
         // 主體、輪胎是 2×2×2：模型做在 1×1×1 裡，放大 2 倍；
         // 座椅（1×2×1）、引擎（2×1×2）這種不是正方體的：模型直接照實際格數做（1 單位 = 1 格），只乘格子大小
         bool cubic = size.x == size.y && size.y == size.z;
-        float vis = cubic ? cellSize * size.x : cellSize;
+        float vis = cubic ? cellSize * size.x : cellSize * def.modelMul;
         GameObject model = UseModels ? FindModel(def) : null;
         if (model != null) CreateModelVisual(root.transform, def, model, vis);
         else CreatePrimitiveVisual(root.transform, def, vis);

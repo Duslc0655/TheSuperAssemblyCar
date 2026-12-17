@@ -283,6 +283,7 @@ public class GridBuilder : MonoBehaviour
             foreach (var c in PartDef.Cells(anchor, size)) { blocked = placeCheck(c, def); if (blocked != null) break; }
         if (blocked == null) blocked = JetRule(anchor, size, def);
         if (blocked == null) blocked = SupportRule(anchor, size, def);
+        if (blocked == null) blocked = HeadroomRule(anchor, size, def);
         if (blocked == null) blocked = EngineKindRule(def);
         if (blocked != null)
             hint = blocked;
@@ -409,7 +410,7 @@ public class GridBuilder : MonoBehaviour
             if (occ.ContainsKey(c)) return false;
             if (placeCheck != null && placeCheck(c, def) != null) return false;
         }
-        return JetRule(anchor, size, def) == null && SupportRule(anchor, size, def) == null && EngineKindRule(def) == null;
+        return JetRule(anchor, size, def) == null && SupportRule(anchor, size, def) == null && HeadroomRule(anchor, size, def) == null && EngineKindRule(def) == null;
     }
 
     public const string NoBaseMessage = "還沒有底座：先在「車體 》基底」選一個底座，才能開始組裝";
@@ -485,6 +486,33 @@ public class GridBuilder : MonoBehaviour
     }
 
     /// <summary>噴射引擎：噴嘴朝後，正後方（同樣的左右、高低範圍，z 比較小）一定要留空。</summary>
+    // 座椅頭頂空間：乘客是真人大小，椅子正上方 def.headroom 格不能放東西（不然頭會穿過屋頂）
+    string HeadroomRule(Vector3Int anchor, Vector3Int size, PartDef def)
+    {
+        // 1) 放的是座椅：它自己的頭頂空間要是空的
+        if (def.headroom > 0)
+            foreach (var c in HeadCells(anchor, size, def.headroom))
+                if (occ.ContainsKey(c)) return "高度不足：這張椅子上方要空 " + def.headroom + " 格給乘客的頭，上面已經有東西了";
+        // 2) 放其他東西：不能佔到已經放好的座椅的頭頂空間
+        var mine = new HashSet<Vector3Int>(PartDef.Cells(anchor, size));
+        foreach (var kv in blocks)
+        {
+            var bi = kv.Value != null ? kv.Value.GetComponent<BlockInfo>() : null;
+            if (bi == null || bi.def == null || bi.def.headroom <= 0) continue;
+            foreach (var c in HeadCells(kv.Key, bi.size, bi.def.headroom))
+                if (mine.Contains(c)) return "高度不足：這裡是" + bi.def.displayName + "上乘客的頭頂空間（要留 " + bi.def.headroom + " 格），屋頂要蓋高一點";
+        }
+        return null;
+    }
+
+    static IEnumerable<Vector3Int> HeadCells(Vector3Int anchor, Vector3Int size, int h)
+    {
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < size.x; x++)
+                for (int z = 0; z < size.z; z++)
+                    yield return new Vector3Int(anchor.x + x, anchor.y + size.y + y, anchor.z + z);
+    }
+
     string JetRule(Vector3Int anchor, Vector3Int size, PartDef def)
     {
         bool isJet = def != null && def.engineId == "Jet";
@@ -975,7 +1003,13 @@ public class GridBuilder : MonoBehaviour
     {
         if (!def.rotatable) rot = Quaternion.identity;
         Vector3Int size = def.FootprintFor(rot);
-        foreach (var c in PartDef.Cells(cell, size)) if (occ.ContainsKey(c)) return;   // 重疊就不放（讀到壞掉的藍圖時）
+        foreach (var c in PartDef.Cells(cell, size))
+            if (occ.ContainsKey(c))
+            {
+                // 重疊就不放（讀到壞掉的藍圖；或舊存檔的座椅改成 2×4×2 後擠不下）
+                Debug.LogWarning("[藍圖] " + def.displayName + " 在 " + cell + " 跟其他零件重疊，略過（舊車的座椅變大了，要重新擺）");
+                return;
+            }
         GameObject b = PartFactory.Create(def, cellSize, size);
         b.transform.SetParent(vehicleRoot);
         b.transform.position = CenterOf(cell, size);

@@ -41,6 +41,23 @@ public class FailCinematic : MonoBehaviour
     Vector3 lastBody;
 
     float CineLength => dropTime + slowHold + rampBack;
+
+    /// <summary>小孩反擊（黑閃）交棒用：鏡頭留在原地不移動、不繞圈，只轉頭看飛走的車身。</summary>
+    public class StayPut
+    {
+        public float groundY;          // 地面高度：車身低於這裡就不看（避免看到地底）
+        public Vector3 origin;         // 撞到的地方：車身離這裡太遠（飛出地圖）就不看
+        public Behaviour brain;        // KidCounter 關掉的 Cinemachine Brain，結束時打開
+        public float fov0;             // 原本的 FOV，結束時還原
+    }
+    /// <summary>KidCounter 在呼叫 FinishKidCounter 前設定，Play 時取走。</summary>
+    public static StayPut PendingStay;
+    /// <summary>目前有沒有一個原地不動模式的運鏡在控制鏡頭。</summary>
+    public static bool StayActive { get; private set; }
+    StayPut stay;
+    Vector3 stayPos, stayLook, stayPrev;
+    float stayFov, stayStill, orbitYaw, orbitR, orbitH, orbitT, orbitDist = -1f;
+    bool orbiting;
     public bool Playing => !done;
 
     /// <summary>開始運鏡。沒有車或沒有攝影機就直接結束（回傳 false），finished 一樣會被呼叫。</summary>
@@ -49,6 +66,8 @@ public class FailCinematic : MonoBehaviour
         level = lv;
         onDone = finished;
         cam = Camera.main;
+        var st = PendingStay;
+        PendingStay = null;
         Transform body = lv != null && lv.Car != null ? lv.Car.VehicleTransform : null;
         if (cam == null || body == null)
         {
@@ -62,6 +81,19 @@ public class FailCinematic : MonoBehaviour
         if (orbit != null) orbit.enabled = false;   // 鏡頭交給 Cinemachine
 
         lastBody = body.position;
+        if (st != null)
+        {
+            // 原地不動模式：不用 Cinemachine，直接在 LateUpdate 轉鏡頭
+            stay = st;
+            StayActive = true;
+            stayPos = cam.transform.position;
+            stayFov = cam.fieldOfView;
+            stayLook = stayPrev = body.position;
+            SetTime(1f);   // 小孩反擊前面已經有慢動作了，這裡不再放慢
+            var b = cam.GetComponent<CinemachineBrain>();
+            if (b != null && b.enabled) { b.enabled = false; if (stay.brain == null) stay.brain = b; }
+            return true;
+        }
         focus = new GameObject("FailFocus").transform;
         focus.position = body.position + Vector3.up * 0.3f;
 
@@ -139,23 +171,41 @@ public class FailCinematic : MonoBehaviour
 
     void Update()
     {
-        if (level == null || shotCam == null) return;
+        if (level == null || (shotCam == null && stay == null)) return;
         float dt = Time.unscaledDeltaTime;
         t += dt;
         frames++;
         // 第二格才把運鏡鏡頭的優先度拉高，Brain 才會從目前畫面平滑轉過去
-        if (frames == 2) shotCam.Priority = 20;
+        if (frames == 2 && shotCam != null) shotCam.Priority = 20;
 
         if (!done)
         {
             if (t > dropTime && t < dropTime + slowHold && SkipPressed()) t = dropTime + slowHold;
 
             float ts;
-            if (t < dropTime) ts = Mathf.Lerp(1f, slowScale, Smooth(t / dropTime));
+            if (stay != null) ts = 1f;
+            else if (t < dropTime) ts = Mathf.Lerp(1f, slowScale, Smooth(t / dropTime));
             else if (t < dropTime + slowHold) ts = slowScale;
             else ts = Mathf.Lerp(slowScale, 1f, Smooth((t - dropTime - slowHold) / rampBack));
             SetTime(ts);
             if (t >= CineLength) End();
+        }
+
+        if (stay != null)
+        {
+            // 原地不動模式：只更新要看的點（車身），鏡頭在 LateUpdate 轉過去
+            Transform sb = level.Car != null ? level.Car.VehicleTransform : null;
+            bool ok = sb != null && !TowCargo.Is(sb) && sb.gameObject.activeInHierarchy && StayLookable(sb.position);
+            if (ok)
+            {
+                stayLook = sb.position;
+                float spd = dt > 0f ? (sb.position - stayPrev).magnitude / dt : 0f;
+                stayStill = spd < 1f ? stayStill + dt : 0f;
+                stayPrev = sb.position;
+            }
+            // 車子停下來了（或看不到了）→ 開始跟平常一樣慢慢繞圈（繞著撞到小孩的地方，不跟過去車子那邊）
+            if (!orbiting && (!ok || stayStill > 0.4f)) StartOrbit();
+            return;
         }
 
         // 盯著主車體（方塊撞斷時主車體會換，所以每格重抓；車子不見了就看最後的位置）
@@ -165,6 +215,60 @@ public class FailCinematic : MonoBehaviour
         focus.position = Vector3.Lerp(focus.position, lastBody + Vector3.up * 0.3f, 1f - Mathf.Exp(-6f * dt));
 
         PlaceShot(dt);
+    }
+
+    // 車身能不能看：不在地面以下、沒飛出地圖、沒貼到鏡頭上（否則維持上一個朝向，避免破圖）
+    bool StayLookable(Vector3 p)
+    {
+        if (float.IsNaN(p.x) || float.IsNaN(p.y) || float.IsNaN(p.z) || float.IsInfinity(p.x) || float.IsInfinity(p.y) || float.IsInfinity(p.z)) return false;
+        if (p.y < stay.groundY - 0.3f) return false;
+        if ((p - stay.origin).sqrMagnitude > 80f * 80f) return false;
+        if ((p - stayPos).sqrMagnitude < 1.5f * 1.5f) return false;
+        return true;
+    }
+
+    void StartOrbit()
+    {
+        orbiting = true;
+        orbitT = 0f;
+        if (side == 0f) side = UnityEngine.Random.value < 0.5f ? 1f : -1f;   // 原地模式在 Play 裡提早 return，side 還沒設
+        Vector3 rel = stayPos - stay.origin;
+        orbitYaw = Mathf.Atan2(rel.x, rel.z) * Mathf.Rad2Deg;
+        orbitR = Mathf.Max(new Vector2(rel.x, rel.z).magnitude, 2.5f);
+        orbitH = Mathf.Max(rel.y, 0.6f);
+    }
+
+    void LateUpdate()
+    {
+        if (stay == null || cam == null) return;
+        float dt = Time.unscaledDeltaTime;
+        if (orbiting)
+        {
+            // 慢慢繞圈：速度在 1.5 秒內從 0 加到平常的空拍速度，鏡頭慢慢轉去看撞到的地方
+            orbitT += dt;
+            orbitYaw += side * idleOrbitSpeed * Mathf.Clamp01(orbitT / 1.5f) * dt;
+            Vector3 center = stay.origin + Vector3.up * 0.5f;
+            Vector3 want = stay.origin + Quaternion.Euler(0f, orbitYaw, 0f) * Vector3.forward * orbitR + Vector3.up * orbitH;
+            Vector3 dv = want - center;
+            float len = dv.magnitude;
+            float allowed = len > 0.01f ? ClearDistance(center, dv / len, len) : len;   // 不要穿牆
+            if (orbitDist < 0f) orbitDist = allowed;
+            orbitDist = Mathf.Lerp(orbitDist, allowed, 1f - Mathf.Exp(-(allowed < orbitDist ? 20f : 3f) * dt));
+            Vector3 pos = len > 0.01f ? center + dv / len * Mathf.Min(orbitDist, len) : want;
+            cam.transform.position = pos;
+            Quaternion lookC = Quaternion.LookRotation((center - pos).normalized, Vector3.up);
+            cam.transform.rotation = Quaternion.Slerp(cam.transform.rotation, lookC, 1f - Mathf.Exp(-2.5f * dt));
+            cam.fieldOfView = stayFov;
+            return;
+        }
+        Vector3 dir = stayLook - stayPos;
+        if (dir.sqrMagnitude > 1e-4f)
+        {
+            Quaternion want = Quaternion.LookRotation(dir.normalized, Vector3.up);
+            cam.transform.rotation = Quaternion.Slerp(cam.transform.rotation, want, 1f - Mathf.Exp(-8f * dt));
+        }
+        cam.transform.position = stayPos;   // 位置釘死，不跟過去
+        cam.fieldOfView = stayFov;
     }
 
     void PlaceShot(float dt)
@@ -240,6 +344,12 @@ public class FailCinematic : MonoBehaviour
         if (focus != null) Destroy(focus.gameObject);
         if (noiseAsset != null) Destroy(noiseAsset);
         if (addedBrain && brain != null) Destroy(brain);
+        if (stay != null)
+        {
+            StayActive = false;
+            if (stay.brain != null) stay.brain.enabled = true;
+            if (cam != null && stay.fov0 > 1f) cam.fieldOfView = stay.fov0;
+        }
         if (orbit != null) orbit.enabled = true;
     }
 }

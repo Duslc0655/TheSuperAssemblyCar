@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
@@ -43,6 +43,7 @@ public class NpcDamage : MonoBehaviour
     float lastHitTime = -9f;
     readonly List<Transform> wheels = new List<Transform>();
     Transform rider;
+    PassengerAvatar riderAvatar;   // 3D 騎士（路人 NPC 模型）：報廢時變 ragdoll
     Color paint = Color.gray;
     bool wrecked;
     Vector3 lastPoint, lastDir;
@@ -53,6 +54,7 @@ public class NpcDamage : MonoBehaviour
     {
         car = v;
         rb = GetComponent<Rigidbody>();
+        riderAvatar = GetComponentInChildren<PassengerAvatar>(true);
 
         // 車身：模型裡最大的那塊網格（不是輪子）
         float best = 0f;
@@ -133,7 +135,8 @@ public class NpcDamage : MonoBehaviour
         for (int i = 0; i < drop && i < wheels.Count; i++) DetachWheel(wheels[i], outDir, dv);
 
         // 騎士被甩下車
-        if (rider != null) Throw(rider, outDir, Mathf.Max(dv, TwoWheel ? 5f : 0f));
+        if (riderAvatar != null) ThrowAvatar(outDir, Mathf.Max(dv, TwoWheel ? 5f : 0f));
+        else if (rider != null) Throw(rider, outDir, Mathf.Max(dv, TwoWheel ? 5f : 0f));
 
         // 冒煙、起火（腳踏車不冒黑煙、不起火）
         if (!IsBicycle) Smoke(dv > 9f);
@@ -230,6 +233,19 @@ public class NpcDamage : MonoBehaviour
         body.linearVelocity = vel + (side + outDir.normalized * 0.5f + Vector3.up * 0.8f).normalized * Random.Range(3f, 3f + dv * 0.5f);
         body.angularVelocity = transform.right * Random.Range(-25f, 25f) + Random.insideUnitSphere * 5f;
         Destroy(w.gameObject, Life(DebrisLife + 4f, true));
+    }
+
+    // 3D 騎士：跟膠囊一樣的飛法，只是整個人變 ragdoll
+    void ThrowAvatar(Vector3 outDir, float dv)
+    {
+        var pa = riderAvatar; riderAvatar = null;
+        if (pa == null || pa.IsRagdoll) return;
+        Vector3 vel = rb != null ? rb.linearVelocity : Vector3.zero;
+        Vector3 v = vel * 1.05f + transform.forward * 1.5f + (outDir.normalized + Vector3.up * 1.6f).normalized * Random.Range(3f, 3f + dv * 0.45f);
+        pa.Ragdoll(v, transform.right * Random.Range(6f, 10f) + Random.insideUnitSphere * 4f);
+        var self = GetComponent<Collider>();
+        if (self != null && pa.colliders != null) foreach (var c in pa.colliders) if (c != null) Physics.IgnoreCollision(c, self);   // 騎士不要卡在自己的車上
+        Destroy(pa.gameObject, Life(DebrisLife + 6f, true));
     }
 
     void Throw(Transform t, Vector3 outDir, float dv)

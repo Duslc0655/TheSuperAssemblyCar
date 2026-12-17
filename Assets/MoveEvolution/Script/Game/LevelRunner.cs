@@ -215,11 +215,60 @@ public class LevelRunner : MonoBehaviour
     float navFade;
     void FadeNavOnFail()
     {
+        FadeHazardHints();
         if (Success || navLine == null || !navLine.gameObject.activeSelf) return;
-        navFade += Time.deltaTime / NavFadeTime;
+        navFade += FadeDt / NavFadeTime;
         var m = navLine.sharedMaterial;
         if (m != null) { var c = m.color; c.a = 0.55f * Mathf.Clamp01(1f - navFade); m.color = c; }
         if (navFade >= 1f) navLine.gameObject.SetActive(false);
+    }
+
+    // 任務失敗（或小孩反擊一開始）：路面上的事件提示色塊（前車急煞的紅圈、小孩的黃圈…）和綠色終點跟導航線一起漸淡，淡完就關掉
+    bool failFading, fadeUnscaled;
+    float hintFade;
+    readonly List<Material> hintMats = new List<Material>();
+    readonly List<float> hintAlpha0 = new List<float>();
+    readonly List<Renderer> hintRends = new List<Renderer>();
+    // 小孩反擊演出時世界時間幾乎停住，要用真實秒數淡，不然會卡住不動
+    float FadeDt => fadeUnscaled ? Time.unscaledDeltaTime : Time.deltaTime;
+
+    /// <summary>小孩反擊（黑閃）一開始就呼叫：導航線和路面提示馬上開始淡掉，不用等演完結算。</summary>
+    public void BeginFailFade()
+    {
+        failFading = true;
+        fadeUnscaled = true;
+    }
+
+    void FadeHazardHints()
+    {
+        if (Success || hintFade >= 1f) return;
+        if (hintRends.Count == 0)
+        {
+            foreach (var hz in hazards)
+            {
+                if (hz == null) continue;
+                foreach (Transform c in hz.transform)
+                {
+                    if (c.name != "Marker") continue;
+                    var r = c.GetComponent<Renderer>();
+                    if (r == null || r.sharedMaterial == null) continue;
+                    hintRends.Add(r); hintMats.Add(r.sharedMaterial); hintAlpha0.Add(r.sharedMaterial.color.a);
+                }
+            }
+            // 綠色終點（地上的圓盤＋光柱）也一起淡掉
+            var goal = transform.Find("Goal");
+            if (goal != null)
+                foreach (var r in goal.GetComponentsInChildren<Renderer>())
+                    if (r.sharedMaterial != null) { hintRends.Add(r); hintMats.Add(r.sharedMaterial); hintAlpha0.Add(r.sharedMaterial.color.a); }
+            if (hintRends.Count == 0) { hintFade = 1f; return; }
+        }
+        hintFade = Mathf.Min(1f, hintFade + FadeDt / NavFadeTime);
+        for (int i = 0; i < hintMats.Count; i++)
+        {
+            if (hintMats[i] == null) continue;
+            var c = hintMats[i].color; c.a = hintAlpha0[i] * (1f - hintFade); hintMats[i].color = c;
+            if (hintFade >= 1f && hintRends[i] != null) hintRends[i].enabled = false;
+        }
     }
 
     void BuildNavLine()
@@ -475,7 +524,8 @@ public class LevelRunner : MonoBehaviour
 
     void Update()
     {
-        if (Finished) { FadeNavOnFail(); return; }
+        if (Finished || failFading) FadeNavOnFail();
+        if (Finished) return;
         if (!started) return;
         Elapsed += Time.deltaTime;
         TrackProgress();

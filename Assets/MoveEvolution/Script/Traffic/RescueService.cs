@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
@@ -443,6 +443,9 @@ public class RescueService : MonoBehaviour
                 var rb = gatherBuf[i].attachedRigidbody;
                 if (rb == null || rb.isKinematic) continue;
                 Transform t = rb.transform;
+                // ragdoll 的人：手腳身體各有碰撞體，全部算成同一個傷患（根物件）
+                var rgp = t.GetComponentInParent<RagdollPart>();
+                if (rgp != null && rgp.owner != null) { var ow = rgp.owner.transform; if (seen.Add(ow)) sc.injured.Add(ow); continue; }
                 if (seen.Contains(t)) continue;
                 seen.Add(t);
                 if (t.GetComponentInParent<TowCargo>() != null || t.GetComponentInParent<TowUnit>() != null) continue;

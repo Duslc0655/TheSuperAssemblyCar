@@ -1,0 +1,55 @@
+{
+    "MonoBehaviour": {
+        "m_Enabled": true,
+        "m_EditorHideFlags": 0,
+        "m_Name": "",
+        "m_EditorClassIdentifier": "Assembly-CSharp::BlackFlashFx",
+        "life": 0.5,
+        "growTime": 0.05000000074505806,
+        "rerollEvery": 0.03500000014901161,
+        "timeScale": 1.0,
+        "mainBolts": 13,
+        "length": {
+            "x": 1.399999976158142,
+            "y": 3.0
+        },
+        "forwardBias": 0.05999999865889549,
+        "jag": 0.30000001192092898,
+        "subdivide": 4,
+        "flicker": 0.2639999985694885,
+        "branchChance": 0.5,
+        "maxDepth": 2,
+        "branchLength": 0.4000000059604645,
+        "fistArcs": 4,
+        "fistRadius": 0.3499999940395355,
+        "coreWidth": 0.029999999329447748,
+        "rimScale": 2.4000000953674318,
+        "haloScale": 6.0,
+        "coreColor": {
+            "r": 0.0,
+            "g": 0.0,
+            "b": 0.0,
+            "a": 1.0
+        },
+        "rimColor": {
+            "r": 1.0,
+            "g": 0.05000000074505806,
+            "b": 0.07999999821186066,
+            "a": 1.0
+        },
+        "haloColor": {
+            "r": 1.0,
+            "g": 0.019999999552965165,
+            "b": 0.05000000074505806,
+            "a": 0.18000000715255738
+        },
+        "lightColor": {
+            "r": 1.0,
+            "g": 0.10000000149011612,
+            "b": 0.11999999731779099,
+            "a": 1.0
+        },
+        "lightIntensity": 16.0,
+        "lightRange": 12.0
+    }
+}

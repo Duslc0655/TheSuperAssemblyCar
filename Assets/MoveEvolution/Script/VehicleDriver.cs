@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 public class VehicleDriver : MonoBehaviour, IVehicleController
@@ -136,6 +136,8 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
 
     // 主車體的剛體（側風、G 力計算用）；被撞散時會換成最大的那一塊
     public Rigidbody MainBody { get { return mainChunk != null ? mainChunk.rb : null; } }
+    /// <summary>目前的轉向輸入（-1 左 ～ 1 右，玩家和 NPC 都一樣）。給車上的角色轉方向盤用。</summary>
+    public float SteerAmount { get { return Mathf.Clamp(inSteer * steerSign, -1f, 1f); } }
     // 主車體上還在的方塊（找座位、載物籃用）
     public List<BlockInfo> MainBlocks { get { return mainChunk != null ? mainChunk.blocks : new List<BlockInfo>(); } }
     public bool IsFlippedNow { get { return mainChunk != null && Vector3.Dot(mainChunk.transform.up, Vector3.up) < 0.35f; } }

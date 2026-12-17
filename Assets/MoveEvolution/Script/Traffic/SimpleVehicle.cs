@@ -1,3 +1,4 @@
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
@@ -82,7 +83,8 @@ public class SimpleVehicle : MonoBehaviour, IVehicleController
             {
                 // 騎士先用膠囊代替，坐在模型的 RiderSeat 標記上（每款外觀座墊位置不同）
                 Vector3 seat = riderSeat != null ? transform.InverseTransformPoint(riderSeat.position) : new Vector3(0f, 0.28f, -0.30f);
-                Part(PrimitiveType.Capsule, seat + new Vector3(0f, 0.38f, 0f), new Vector3(0.4f, 0.38f, 0.35f), new Color(0.2f, 0.2f, 0.25f));
+                if (!SpawnRider(seat))   // 有路人 NPC 模型就用模型（撞車會變 ragdoll），沒有才用膠囊
+                    Part(PrimitiveType.Capsule, seat + new Vector3(0f, 0.38f, 0f), new Vector3(0.4f, 0.38f, 0.35f), new Color(0.2f, 0.2f, 0.25f));
             }
             return;
         }
@@ -255,6 +257,125 @@ public class SimpleVehicle : MonoBehaviour, IVehicleController
     {
         if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", col);
         m.color = col;
+    }
+
+    // ───────── 3D 騎士（路人 NPC）─────────
+    static GameObject riderPrefab; static bool riderLoaded;
+    static readonly Color[] ShirtCols = { new Color(0.85f,0.85f,0.83f), new Color(0.15f,0.15f,0.17f), new Color(0.2f,0.35f,0.6f), new Color(0.65f,0.15f,0.15f), new Color(0.25f,0.5f,0.3f), new Color(0.9f,0.75f,0.3f), new Color(0.55f,0.57f,0.6f), new Color(0.5f,0.35f,0.6f) };
+    static readonly Color[] PantsCols = { new Color(0.18f,0.24f,0.4f), new Color(0.12f,0.12f,0.13f), new Color(0.4f,0.42f,0.45f), new Color(0.55f,0.48f,0.35f), new Color(0.25f,0.3f,0.35f) };
+    static readonly Color[] SkinCols = { new Color(0.96f,0.8f,0.68f), new Color(0.88f,0.7f,0.56f), new Color(0.76f,0.58f,0.44f), new Color(0.6f,0.44f,0.32f) };
+    static readonly Color[] HairCols = { new Color(0.08f,0.07f,0.07f), new Color(0.22f,0.15f,0.1f), new Color(0.5f,0.5f,0.5f), new Color(0.15f,0.12f,0.1f) };
+
+    bool SpawnRider(Vector3 seatLocal)
+    {
+        if (!riderLoaded) { riderPrefab = Resources.Load<GameObject>("Characters/NPC_Generic"); riderLoaded = true; }
+        if (riderPrefab == null) return false;
+        // 先生在關閉的空物件底下，擺好大小位置才啟用（物理關節照最後的尺寸建）
+        var holder = new GameObject("RiderHolder"); holder.SetActive(false); holder.transform.SetParent(transform, false);
+        var av = Instantiate(riderPrefab, holder.transform);
+        var pa = av.GetComponent<PassengerAvatar>();
+        float s = Random.Range(0.93f, 1.05f);
+        Vector3 ls = transform.lossyScale; float k = Mathf.Max(1e-4f, ls.y);
+        av.transform.localScale = Vector3.one * (s / k);
+        av.transform.localRotation = Quaternion.identity;
+        av.transform.localPosition = seatLocal - Vector3.up * (pa.seatHeight * s / k);
+        if (spec.kind == VehicleKind.Motorcycle) PutOnHelmet(av.transform);   // 機車騎士戴安全帽；腳踏車不用
+        av.transform.SetParent(transform, false);
+        Destroy(holder);
+        av.name = "Rider";
+        if (pa.animator) pa.animator.cullingMode = AnimatorCullingMode.CullCompletely;   // 路上很多台：看不到就不算動畫
+        // 每個人隨機換衣服、褲子、膚色、髮色
+        var smr = av.GetComponentInChildren<SkinnedMeshRenderer>();
+        if (smr != null)
+        {
+            var mats = smr.sharedMaterials;
+            for (int i = 0; i < mats.Length; i++)
+            {
+                if (mats[i] == null) continue;
+                string nm = mats[i].name; Color? col = null;
+                if (nm.Contains("Shirt")) col = ShirtCols[Random.Range(0, ShirtCols.Length)];
+                else if (nm.Contains("Pants")) col = PantsCols[Random.Range(0, PantsCols.Length)];
+                else if (nm.Contains("Skin")) col = SkinCols[Random.Range(0, SkinCols.Length)];
+                else if (nm.Contains("Hair")) col = HairCols[Random.Range(0, HairCols.Length)];
+                if (col == null) continue;
+                var mpb = new MaterialPropertyBlock(); smr.GetPropertyBlock(mpb, i);
+                mpb.SetColor("_BaseColor", col.Value); mpb.SetColor("_Color", col.Value);
+                smr.SetPropertyBlock(mpb, i);
+            }
+        }
+        // 手抓龍頭：車身網格裡「座位前方、最高的那一圈」頂點，左右兩端當握把
+        Vector3 gl, gr;
+        if (FindGrips(seatLocal, out gl, out gr))
+        {
+            var tl = new GameObject("Grip_L").transform; tl.SetParent(transform, false); tl.localPosition = gl;
+            var tr = new GameObject("Grip_R").transform; tr.SetParent(transform, false); tr.localPosition = gr;
+            pa.SetHands(tl, tr, null, null);
+        }
+        return true;
+    }
+
+    // 安全帽：西瓜皮 40%、3/4 罩 30%、全罩 30%，隨機顏色。掛在頭骨上，摔車 ragdoll 也會跟著頭飛
+    static GameObject helmetSet; static bool helmetLoaded;
+    static readonly Color[] HelmetCols = { new Color(0.95f,0.95f,0.93f), new Color(0.08f,0.08f,0.09f), new Color(0.8f,0.12f,0.12f), new Color(0.15f,0.3f,0.7f), new Color(0.95f,0.8f,0.15f), new Color(0.7f,0.72f,0.75f), new Color(0.95f,0.55f,0.7f), new Color(0.2f,0.6f,0.3f), new Color(0.95f,0.5f,0.1f) };
+    void PutOnHelmet(Transform rider)
+    {
+        if (!helmetLoaded) { helmetSet = Resources.Load<GameObject>("Characters/NPC_Helmets"); helmetLoaded = true; }
+        if (helmetSet == null) return;
+        Transform head = null;
+        foreach (var t in rider.GetComponentsInChildren<Transform>(true)) if (t.name == "Head") { head = t; break; }
+        if (head == null) return;
+        float r = Random.value;
+        string pick = r < 0.4f ? "Helmet_Half" : r < 0.7f ? "Helmet_Open" : "Helmet_Full";
+        // 安全帽跟身體用同一個座標匯出：先對齊人物原點（靜止姿勢），再掛到頭骨上
+        var set = Instantiate(helmetSet, rider, false);
+        set.transform.localPosition = Vector3.zero; set.transform.localRotation = Quaternion.identity; set.transform.localScale = Vector3.one;
+        Transform chosen = set.transform.Find(pick);
+        if (chosen != null)
+        {
+            chosen.SetParent(head, true);
+            chosen.name = "Helmet";
+            var rend = chosen.GetComponent<Renderer>();
+            if (rend != null)
+            {
+                Color col = HelmetCols[Random.Range(0, HelmetCols.Length)];
+                var mats = rend.sharedMaterials;
+                for (int i = 0; i < mats.Length; i++)
+                {
+                    if (mats[i] == null || !mats[i].name.Contains("Shell")) continue;
+                    var mpb = new MaterialPropertyBlock(); rend.GetPropertyBlock(mpb, i);
+                    mpb.SetColor("_BaseColor", col); mpb.SetColor("_Color", col); rend.SetPropertyBlock(mpb, i);
+                }
+            }
+        }
+        set.SetActive(false); Destroy(set);
+    }
+
+    bool FindGrips(Vector3 seatLocal, out Vector3 left, out Vector3 right)
+    {
+        left = right = Vector3.zero;
+        MeshFilter body = null; float best = 0f;
+        foreach (var mf in GetComponentsInChildren<MeshFilter>(true))
+        {
+            if (mf.sharedMesh == null || mf.name.Contains("Wheel") || !mf.sharedMesh.isReadable) continue;
+            float sz = mf.sharedMesh.bounds.size.sqrMagnitude; if (sz > best) { best = sz; body = mf; }
+        }
+        if (body == null) return false;
+        var vs = body.sharedMesh.vertices; var pts = new List<Vector3>(vs.Length);
+        foreach (var v in vs) { var p = transform.InverseTransformPoint(body.transform.TransformPoint(v)); if (p.z > seatLocal.z + 0.2f) pts.Add(p); }
+        if (pts.Count == 0) return false;
+        float top = float.MinValue; foreach (var p in pts) top = Mathf.Max(top, p.y);
+        bool any = false;
+        foreach (var p in pts)
+        {
+            if (p.y < top - 0.08f) continue;
+            if (!any || p.x < left.x) left = p;
+            if (!any || p.x > right.x) right = p;
+            any = true;
+        }
+        if (!any || right.x - left.x < 0.2f) return false;   // 太窄就不是龍頭
+        left.x += 0.04f; right.x -= 0.04f;   // 抓在握把上，不是最尾端
+        left.x = Mathf.Max(left.x, -0.30f); right.x = Mathf.Min(right.x, 0.30f);   // 最寬的可能是後照鏡：手最多張開到左右 30 cm
+        return true;
     }
 
     void Part(PrimitiveType t, Vector3 lp, Vector3 ls, Color col, Vector3 euler = default)

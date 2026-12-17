@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
@@ -67,6 +67,7 @@ public class TripMonitor : MonoBehaviour
 
     static PhysicsMaterial bodyMat;
     bool ejectFired;
+    bool bikeDropped;
 
     /// <summary>小豬撲滿平安送到：每一隻多給的點數。</summary>
     public int PiggyBonus
@@ -105,7 +106,7 @@ public class TripMonitor : MonoBehaviour
                 {
                     st = new GameObject("SeatAnchor_" + k).transform;
                     st.SetParent(bi.transform, false);
-                    float off = (k - (bi.def.seats - 1) * 0.5f) * level.CellSize;
+                    float off = (k - (bi.def.seats - 1) * 0.5f) * level.CellSize * bi.def.Footprint.x / Mathf.Max(1, bi.def.seats);
                     st.SetPositionAndRotation(bi.transform.position + bi.transform.right * off, bi.transform.rotation);
                 }
                 else if (mk != null)
@@ -135,7 +136,7 @@ public class TripMonitor : MonoBehaviour
                 bool gridRoof = VehicleProfile.HasRoofAbove(map, seatOwner[i].cell);
                 r.covered = gridRoof || RoofAbovePhysical(seatOwner[i], car.transform);
                 Debug.Log("[遮雨] 座位 " + seatOwner[i].name + " → 乘客 " + r.spec.name + "：" + (r.covered ? "有遮" : "沒遮（正上方沒有車身方塊）") + (gridRoof ? "（格子判定）" : r.covered ? "（射線判定）" : ""));
-                r.visual = MakePassenger(r.seat, r.spec);
+                r.visual = MakePassenger(r.seat, r.spec, CushionDrop(seatOwner[i]));
             }
             riders.Add(r);
         }
@@ -156,6 +157,49 @@ public class TripMonitor : MonoBehaviour
                 if (l.boxKind != "Cargo_Dimension") AttachMass(l);   // 次元箱：貨物在異次元，沒有重量
             }
             loads.Add(l);
+        }
+        if (car.IsTwoWheel) SetupBikeHands(seatOwner);
+    }
+
+    // 機車：駕駛的手抓龍頭兩端的握把（照 Piece_Handlebar 網格最長的那一軸），後座的手扶駕駛的腰
+    void SetupBikeHands(List<BlockInfo> seatOwner)
+    {
+        var driverOf = new Dictionary<BlockInfo, Rider>();
+        for (int i = 0; i < riders.Count && i < seatOwner.Count; i++)
+        {
+            var r = riders[i];
+            var pa = r.visual != null ? r.visual.GetComponent<PassengerAvatar>() : null;
+            var owner = seatOwner[i];
+            if (pa == null || owner == null || r.seat == null) continue;
+            Rider driver;
+            if (!driverOf.TryGetValue(owner, out driver))
+            {
+                driverOf[owner] = r;
+                var bar = FindDeep(owner.transform, "Piece_Handlebar");
+                var mf = bar != null ? bar.GetComponentInChildren<MeshFilter>() : null;
+                if (mf == null || mf.sharedMesh == null) continue;
+                var b = mf.sharedMesh.bounds; var e = b.extents;
+                Vector3 ax = e.x >= e.y && e.x >= e.z ? Vector3.right : e.y >= e.z ? Vector3.up : Vector3.forward;
+                float half = Vector3.Dot(e, ax) * 0.85f;
+                Vector3 pA = mf.transform.TransformPoint(b.center + ax * half), pB = mf.transform.TransformPoint(b.center - ax * half);
+                var pivot = new GameObject("GripPivot").transform;
+                pivot.SetParent(bar, false); pivot.position = (pA + pB) * 0.5f; pivot.rotation = owner.transform.rotation;
+                var right = r.visual.transform.right;
+                bool aIsLeft = Vector3.Dot(pA - pivot.position, right) < 0f;
+                var gl = new GameObject("Grip_L").transform; gl.SetParent(pivot, false); gl.position = aIsLeft ? pA : pB;
+                var gr = new GameObject("Grip_R").transform; gr.SetParent(pivot, false); gr.position = aIsLeft ? pB : pA;
+                pa.SetHands(gl, gr, pivot, owner.transform);
+            }
+            else if (driver.seat != null)
+            {
+                // 後座：手扶在駕駛的腰兩側
+                var s = driver.seat;
+                var wl = new GameObject("Waist_L").transform; wl.SetParent(s, false);
+                wl.position = s.position + s.up * 0.25f - s.right * 0.17f - s.forward * 0.02f;
+                var wr = new GameObject("Waist_R").transform; wr.SetParent(s, false);
+                wr.position = s.position + s.up * 0.25f + s.right * 0.17f - s.forward * 0.02f;
+                pa.SetHands(wl, wr, null, null);
+            }
         }
     }
 
@@ -199,13 +243,45 @@ public class TripMonitor : MonoBehaviour
         return hit >= 3;
     }
 
-    GameObject MakePassenger(Transform seat, PassengerSpec p)
+    // 坐墊在座椅中心往下多少（公尺）：座椅模型的坐墊在高度 37.5% 的地方（1×2×1 時 = 往下 0.25 格；2×4×2 = 往下 0.5 格）
+    // 機車底盤的座位標記沿用舊值
+    float CushionDrop(BlockInfo seatPart)
+    {
+        if (seatPart != null && seatPart.def.type == PartType.Interior) return 0.125f * seatPart.def.Footprint.y * level.CellSize + 0.05f;   // +5 cm：坐進椅墊，頭頂才塞得進上方 1 格
+        return 0.25f * level.CellSize;
+    }
+
+    GameObject MakePassenger(Transform seat, PassengerSpec p, float drop)
     {
         float c = level.CellSize;   // 城市裡車子縮小，乘客也一起縮
+        // 有做好 3D 角色（PassengerAvatar.Library）的乘客：用角色模型坐下；沒有的照舊用膠囊
+        var avatarPrefab = PassengerAvatar.LoadPrefab(p.name);
+        if (avatarPrefab != null)
+        {
+            // 先生在關閉的空物件底下：縮放、擺好位置之後才打開，物理關節才會用縮小後的尺寸建立
+            //（關節一建立就記住骨頭間距；先建好再縮小，甩出去時會被扯開＝阿嬤解體）
+            var holder = new GameObject("AvatarHolder");
+            holder.SetActive(false);
+            holder.transform.SetParent(seat, false);
+            var av = Instantiate(avatarPrefab, holder.transform);
+            var pa = av.GetComponent<PassengerAvatar>();
+            // 真人尺寸：成人坐高 0.92 m × 委託單上的身高係數（阿嬤 0.9、小孩 0.65）
+            float s = PassengerAvatar.RealSeatedHeight * p.height / Mathf.Max(0.01f, pa.seatedHeight);
+            float ps = Mathf.Max(1e-4f, seat.lossyScale.x);
+            av.transform.localScale = Vector3.one * (s / ps);
+            av.transform.rotation = seat.rotation;
+            av.transform.position = seat.position + seat.up * (-drop - pa.seatHeight * s);
+            av.transform.SetParent(seat, true);   // 這時候才啟用（Awake、關節建立）
+            Destroy(holder);
+            av.name = "Passenger_" + p.name;
+            pa.Bind(level.Car);
+            return av;
+        }
         // 座椅 1×2×1：坐墊在中心往下 0.25 格；乘客照座椅寬度做（比一格稍微大一點，看起來坐滿）
-        float pc = c * 1.6f;
+        // 膠囊人也用真人尺寸（跟 3D 角色同一個標準）：0.84 m × 身高係數 ≈ 坐高 0.92 m
+        float pc = PassengerAvatar.RealSeatedHeight / 1.1f;
         float h = 0.5f * p.height * pc;
-        var g = LevelFx.Prim(PrimitiveType.Capsule, seat, seat.position + seat.up * (-0.25f * c + h) + seat.forward * (0.08f * c), new Vector3(0.45f * pc, h, 0.45f * pc), p.color);
+        var g = LevelFx.Prim(PrimitiveType.Capsule, seat, seat.position + seat.up * (-drop + h) + seat.forward * (0.08f * c), new Vector3(0.45f * pc, h, 0.45f * pc), p.color);
         g.transform.rotation = seat.rotation;
         g.name = "Passenger_" + p.name;
         LevelFx.Prim(PrimitiveType.Sphere, g.transform, g.transform.position + seat.up * (h + 0.15f), Vector3.one * 0.7f, new Color(0.95f, 0.82f, 0.7f)).name = "Head";
@@ -249,6 +325,12 @@ public class TripMonitor : MonoBehaviour
         {
             // 彈射椅：任務失敗時把乘客彈上天
             if (!ejectFired && !level.Success) { ejectFired = true; FireEjectSeats(); }
+            // 機車：任何失敗（翻車、舒適度歸零、受傷…）人都摔下車變 ragdoll，不會黏在車上
+            if (!bikeDropped && !level.Success && level.Car != null && level.Car.IsTwoWheel)
+            {
+                bikeDropped = true;
+                foreach (var r in riders) ThrowPassenger(r.visual);
+            }
             return;
         }
         var car = level.Car;
@@ -450,6 +532,13 @@ public class TripMonitor : MonoBehaviour
         {
             if (r.seatKind != "Seat_Eject" || r.visual == null || r.visual.GetComponent<Rigidbody>() != null) continue;
             ThrowPassenger(r.visual);
+            var paE = r.visual.GetComponent<PassengerAvatar>();
+            if (paE != null)
+            {
+                float se = level.CellSize / 0.5f;
+                paE.AddVelocity(Vector3.up * 22f * Mathf.Sqrt(Mathf.Max(0.25f, se)), Random.insideUnitSphere * 12f);
+                continue;
+            }
             var rb = r.visual.GetComponent<Rigidbody>();
             if (rb == null) continue;
             float s = level.CellSize / 0.5f;
@@ -478,6 +567,18 @@ public class TripMonitor : MonoBehaviour
     void ThrowPassenger(GameObject g)
     {
         if (g == null || g.GetComponent<Rigidbody>() != null) return;
+        // 3D 角色：切成 ragdoll
+        var pa = g.GetComponent<PassengerAvatar>();
+        if (pa != null)
+        {
+            if (pa.IsRagdoll) return;
+            var carA = level.Car;
+            var bodyA = carA != null ? carA.MainBody : null;
+            Vector3 va = bodyA != null ? bodyA.linearVelocity : Vector3.zero;
+            pa.Ragdoll(va + Vector3.up * 3f + Random.insideUnitSphere * 1.5f, Random.insideUnitSphere * 6f);
+            if (carA != null && pa.hips != null) StartCoroutine(IgnoreCarBriefly(pa.hips.gameObject, carA.transform, 0.4f));
+            return;
+        }
         g.transform.SetParent(null, true);
 
         if (bodyMat == null)

@@ -29,7 +29,7 @@ public static class VehicleClasses
         switch (c)
         {
             case VehicleClass.Motorcycle: return new SizeLimit(6, 8, 10);   // 寬 6、高 8（後貨架可以疊高）、長 10
-            default:                      return new SizeLimit(10, 6, 16);  // 寬 10、高 6、長 16
+            default:                      return new SizeLimit(10, 8, 16);  // 寬 10、高 8、長 16（乘客改真人大小：地面 1＋底盤 1＋座椅 4＋頭頂 1＋屋頂薄板 1；原本 6 蓋不了屋頂）
         }
     }
 

@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 // 零件類別。存檔（JSON 藍圖）用的是這裡的英文名字，改名會讓舊藍圖讀不到該零件。
@@ -51,6 +51,8 @@ public class PartDef
     public string tireId;          // 輪胎種類（TireCatalog：AllSeason、Slick……）
     public string engineId;        // 引擎種類（EngineCatalog：Gasoline、Jet……）
     public string modelName;       // 模型在 Resources 裡的路徑（沒填就用 PartModels/零件英文名）
+    public float modelMul = 1f;     // 非正方體模型的放大倍率（座椅模型照 1×2×1 做，現在 2×4×2 → 2 倍）
+    public int headroom;            // 座椅：正上方要空幾格給乘客的頭（放不下就不能蓋屋頂）
     public string variant;         // 同一種類的其他零件（座椅、載物欄）：Seat_Sofa、Cargo_Safe……（存檔名）
 
     /// <summary>存在藍圖裡的名字：一般零件是 PartType 名稱，底盤是 Chassis_代號。</summary>
@@ -136,22 +138,22 @@ public static class PartCatalog
             footprint = new Vector3Int(2, 2, 2), agility = 0.5f, speed = 0.5f, load = 1f },
 
         // ── 座椅（配備 》座椅）：可以放很多張，一個座位坐一位乘客 ──
-        new PartDef { type = PartType.Interior, displayName = "車用椅", description = "坐一位乘客（1×2×1）。上方沒東西遮就會淋到雨",
+        new PartDef { type = PartType.Interior, displayName = "車用椅", description = "坐一位乘客（2×4×2）。上方要留 1 格給頭；沒東西遮就會淋到雨",
             color = new Color(0.86f, 0.74f, 0.58f), mass = 1.0f, strength = 40f,
             shape = PrimitiveType.Cube, scale = new Vector3(0.9f, 0.6f, 0.9f), euler = Vector3.zero,
-            footprint = new Vector3Int(1, 2, 1), capacity = 1f, comfort = 1f, load = 2f, seats = 1 },
-        new PartDef { type = PartType.Interior, variant = "Seat_Sofa", displayName = "沙發", description = "一張坐兩個人（2×2×1），很舒服；很重、佔位子",
+            footprint = new Vector3Int(2, 4, 2), modelMul = 2f, headroom = 1, capacity = 1f, comfort = 1f, load = 2f, seats = 1 },
+        new PartDef { type = PartType.Interior, variant = "Seat_Sofa", displayName = "沙發", description = "一張坐兩個人（4×4×2），很舒服；很重、佔位子",
             color = new Color(0.55f, 0.30f, 0.25f), mass = 3.0f, strength = 50f, modelName = "SeatModels/Seat_Sofa",
             shape = PrimitiveType.Cube, scale = new Vector3(0.9f, 0.6f, 0.9f), euler = Vector3.zero,
-            footprint = new Vector3Int(2, 2, 1), capacity = 2f, comfort = 3f, load = 3.5f, seats = 2, unlockCost = 20 },
-        new PartDef { type = PartType.Interior, variant = "Seat_Plastic", displayName = "塑料椅", description = "大病區經典款（1×2×1）。很輕很便宜，乘客比較容易被甩出去",
+            footprint = new Vector3Int(4, 4, 2), modelMul = 2f, headroom = 1, capacity = 2f, comfort = 3f, load = 3.5f, seats = 2, unlockCost = 20 },
+        new PartDef { type = PartType.Interior, variant = "Seat_Plastic", displayName = "塑料椅", description = "大病區經典款（2×4×2）。很輕很便宜，乘客比較容易被甩出去",
             color = new Color(0.95f, 0.95f, 0.93f), mass = 0.3f, strength = 15f, modelName = "SeatModels/Seat_Plastic",
             shape = PrimitiveType.Cube, scale = new Vector3(0.9f, 0.6f, 0.9f), euler = Vector3.zero,
-            footprint = new Vector3Int(1, 2, 1), capacity = 1f, comfort = -0.5f, load = 0.5f, seats = 1, unlockCost = 5 },
-        new PartDef { type = PartType.Interior, variant = "Seat_Eject", displayName = "彈射椅", description = "任務失敗時把乘客彈射上天（1×2×1）；平常不會誤觸",
+            footprint = new Vector3Int(2, 4, 2), modelMul = 2f, headroom = 1, capacity = 1f, comfort = -0.5f, load = 0.5f, seats = 1, unlockCost = 5 },
+        new PartDef { type = PartType.Interior, variant = "Seat_Eject", displayName = "彈射椅", description = "任務失敗時把乘客彈射上天（2×4×2）；平常不會誤觸",
             color = new Color(0.25f, 0.27f, 0.30f), mass = 1.5f, strength = 50f, modelName = "SeatModels/Seat_Eject",
             shape = PrimitiveType.Cube, scale = new Vector3(0.9f, 0.6f, 0.9f), euler = Vector3.zero,
-            footprint = new Vector3Int(1, 2, 1), capacity = 1f, load = 1.5f, seats = 1, unlockCost = 30 },
+            footprint = new Vector3Int(2, 4, 2), modelMul = 2f, headroom = 1, capacity = 1f, load = 1.5f, seats = 1, unlockCost = 30 },
 
         // ── 載物欄（配備 》載物欄）：可以放很多個 ──
         new PartDef { type = PartType.CargoBox, displayName = "木板籃", description = "放一件貨物（1×1×1）。急煞時沒有「固定」配備，貨物會飛出去",

@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
@@ -21,6 +21,8 @@ public class TripMonitor : MonoBehaviour
         public float peakG;
         public float wetSeconds;
         public float hurt;       // 受傷程度 0–100（急煞、撞擊；裝安全氣囊減半）
+        public BlockInfo seatPart;     // 座椅零件本體
+        public VehicleChunk seatChunk; // 出發時座椅連在哪一塊車身上（換了＝座椅被撞斷、飛走了）
         public string seatKind;  // 坐的是哪種椅子（null 車用椅、Seat_Sofa、Seat_Plastic、Seat_Eject）
     }
 
@@ -133,6 +135,8 @@ public class TripMonitor : MonoBehaviour
             {
                 r.seat = seatT[i];
                 r.seatKind = seatOwner[i].def.variant;
+                r.seatPart = seatOwner[i];
+                r.seatChunk = seatOwner[i].chunk;
                 bool gridRoof = VehicleProfile.HasRoofAbove(map, seatOwner[i].cell);
                 r.covered = gridRoof || RoofAbovePhysical(seatOwner[i], car.transform);
                 Debug.Log("[遮雨] 座位 " + seatOwner[i].name + " → 乘客 " + r.spec.name + "：" + (r.covered ? "有遮" : "沒遮（正上方沒有車身方塊）") + (gridRoof ? "（格子判定）" : r.covered ? "（射線判定）" : ""));
@@ -330,6 +334,13 @@ public class TripMonitor : MonoBehaviour
     void FixedUpdate()
     {
         if (level == null) return;
+        // 座椅被撞飛：坐在上面的人一起變 ragdoll 飛出去（結束後的失敗鏡頭裡也照樣檢查）
+        var torn = SeatsTornOff();
+        if (torn != null && !level.Finished)
+        {
+            level.Finish(false, FailKind.PassengerEjected, torn.spec.name + " 的座椅被撞飛，連人一起摔出車外");
+            return;
+        }
         if (level.Finished)
         {
             // 彈射椅：任務失敗時把乘客彈上天
@@ -438,12 +449,14 @@ public class TripMonitor : MonoBehaviour
                 r.hurt += (PassengerGSlow - r.spec.ejectG) * 220f * dt * (Equip.airbag ? 0.5f : 1f);
                 if (r.hurt >= 100f)
                 {
+                    ThrowPassenger(r.visual);   // 受傷的那一位變 ragdoll，其他人照樣坐著
                     level.Finish(false, FailKind.PassengerInjured, r.spec.name + " 承受 " + PassengerGSlow.ToString("0.00") + " G，超過耐受 " + r.spec.ejectG.ToString("0.0") + " G，撞到受傷" + (Equip.airbag ? "（有安全氣囊）" : ""));
                     return;
                 }
             }
             if (r.comfort <= 0f)
             {
+                ThrowPassenger(r.visual);   // 舒適度歸零的那一位變 ragdoll，其他人照樣坐著
                 level.Finish(false, FailKind.PassengerComfort, r.spec.name + " 的舒適度歸零");
                 return;
             }
@@ -526,6 +539,28 @@ public class TripMonitor : MonoBehaviour
             level.Finish(true, FailKind.None, "");
     }
 
+    /// <summary>
+    /// 座椅被撞飛（座椅零件撞斷，或連著車身的方塊斷掉、整群掉下來）：坐在上面的人變 ragdoll 飛出去，
+    /// 不會再黏在飛走的椅子上。回傳第一個被甩出去的乘客（沒有就 null）。
+    /// </summary>
+    Rider SeatsTornOff()
+    {
+        Rider first = null;
+        foreach (var r in riders)
+        {
+            if (ReferenceEquals(r.seatChunk, null) || r.visual == null) continue;   // 沒位子坐／已經不見
+            if (r.visual.GetComponent<Rigidbody>() != null) continue;              // 已經飛出去了
+            var part = r.seatPart;
+            bool tornOff = part == null || part.broken || part.chunk != r.seatChunk;
+            if (!tornOff) continue;
+            Rigidbody from = part != null && part.chunk != null ? part.chunk.rb : null;
+            Debug.Log("[TripMonitor] " + r.spec.name + " 的座椅被撞飛 → 變 ragdoll");
+            ThrowPassenger(r.visual, from);
+            if (first == null) first = r;
+        }
+        return first;
+    }
+
     string FlipContext()
     {
         foreach (var h in level.hazards)
@@ -573,7 +608,7 @@ public class TripMonitor : MonoBehaviour
 
     // 乘客：以前用方塊碰撞體，只包到身體中間一段、底部又是平的，重心在正中間 → 落地會晃回來站好（不倒翁）。
     // 現在身體用整支膠囊、頭用球；兩端是圓的站不住，重心偏上半身，會像真的人一樣倒下去躺著。
-    void ThrowPassenger(GameObject g)
+    void ThrowPassenger(GameObject g, Rigidbody from = null)
     {
         if (g == null || g.GetComponent<Rigidbody>() != null) return;
         // 3D 角色：切成 ragdoll
@@ -583,7 +618,7 @@ public class TripMonitor : MonoBehaviour
             if (pa.IsRagdoll) return;
             var carA = level.Car;
             var bodyA = carA != null ? carA.MainBody : null;
-            Vector3 va = bodyA != null ? bodyA.linearVelocity : Vector3.zero;
+            Vector3 va = from != null ? from.GetPointVelocity(g.transform.position) : bodyA != null ? bodyA.linearVelocity : Vector3.zero;   // 跟著飛走的座椅的速度
             pa.Ragdoll(va + Vector3.up * 3f + Random.insideUnitSphere * 1.5f, Random.insideUnitSphere * 6f);
             if (carA != null && pa.hips != null) StartCoroutine(IgnoreCarBriefly(pa.hips.gameObject, carA.transform, 0.4f));
             return;
@@ -634,7 +669,7 @@ public class TripMonitor : MonoBehaviour
         var car = level.Car;
         if (car != null) StartCoroutine(IgnoreCarBriefly(g, car.transform, 0.4f));
 
-        var body = car != null ? car.MainBody : null;
+        var body = from != null ? from : car != null ? car.MainBody : null;
         Vector3 v = body != null ? body.linearVelocity : Vector3.zero;
         rb.linearVelocity = v + Vector3.up * 3f + Random.insideUnitSphere * 1.5f;
         rb.angularVelocity = Random.insideUnitSphere * 6f;

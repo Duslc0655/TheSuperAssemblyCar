@@ -31,6 +31,10 @@ Shader "SAC/ComicScreen"
         _SplitAmount ("冷暗暖亮程度", Range(0, 1)) = 0.6
         _Contrast ("對比", Range(0.5, 1.6)) = 1.1
 
+        [Header(Skin)]
+        _SkinProtect ("皮膚保護（膚色不分階、不加飽和、不加冷色和對比）", Range(0, 1)) = 0.85
+        _SkinLift ("膚色提亮", Range(0.8, 1.4)) = 1.08
+
         [Header(Comic Panel Frame. Now drawn by UiKit. Keep 0)]
         _FrameColor ("分格框線顏色", Color) = (0.12, 0.1, 0.11, 1)
         _GutterColor ("框外留白顏色", Color) = (0.97, 0.95, 0.9, 1)
@@ -71,6 +75,7 @@ Shader "SAC/ComicScreen"
                 half _LineStrength, _CreaseStrength, _Thickness, _DepthThreshold, _NormalThreshold;
                 half4 _ShadowTint, _HighlightTint, _FrameColor, _GutterColor;
                 half _SplitAmount, _Contrast, _GutterWidth, _FrameWidth;
+                half _SkinProtect, _SkinLift;
                 float _FadeStart, _FadeEnd;
                 half _ToonAmount, _Bands, _BandSoftness, _Saturation;
                 half _HalftoneStrength, _HalftoneThreshold, _DotSize;
@@ -106,6 +111,18 @@ Shader "SAC/ComicScreen"
                 float raw = SampleSceneDepth(uv);
                 bool sky = IsSky(raw);
                 float dc = sky ? 10000.0 : LinearEyeDepth(raw, _ZBufferParams);
+
+                // ── 膚色偵測：紅 > 綠 > 藍、色相約 5°～45°、中等飽和、不太暗 ──
+                // 卡通分階會把中間亮度的皮膚壓到暗的那一階，加上飽和 ×1.25、暗部冷色、對比 ×1.1、紙色，皮膚就變咖啡色；
+                // 膚色的地方改用原本的顏色（稍微提亮），描邊照樣畫
+                half cMax = max(col.r, max(col.g, col.b)), cMin = min(col.r, min(col.g, col.b));
+                half cSat = (cMax - cMin) / max(cMax, 0.001);
+                half hr = (col.g - col.b) / max(col.r - col.b, 0.001);
+                half skin = smoothstep(0.05, 0.2, hr) * (1.0 - smoothstep(0.7, 0.85, hr))
+                          * smoothstep(0.08, 0.18, cSat) * (1.0 - smoothstep(0.6, 0.75, cSat))
+                          * smoothstep(0.12, 0.25, cMax)
+                          * step(col.b, col.g) * step(col.g, col.r)
+                          * _SkinProtect * (sky ? 0.0 : 1.0);
 
                 // ── 描邊（Roberts cross：斜對角四個點） ──
                 float2 o = max(_Thickness * scale, 1.0) / _ScreenParams.xy;   // 至少 1 像素，小視窗也描得出來
@@ -168,6 +185,7 @@ Shader "SAC/ComicScreen"
                 toon *= lerp(half3(1, 1, 1), tint, _SplitAmount);
                 toon = saturate((toon - 0.5) * _Contrast + 0.5);
 
+                toon = lerp(toon, saturate(col * _SkinLift), skin);   // 皮膚保護
                 half3 outCol = lerp(toon, _LineColor.rgb, saturate(edge));
 
                 // ── 紙張 ──

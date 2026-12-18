@@ -194,20 +194,47 @@ public class BumpsHazard : Hazard
         float sF = level.ProgressS + half, sR = level.ProgressS - half;
         float v = Mathf.Abs(Vector3.Dot(rb.linearVelocity, rb.transform.forward));
         Vector3 fwd = rb.transform.forward;
+        // 一格物理最多踢前、後各一下（進度一次跳過好幾條時，不會好幾下疊在同一格）
+        bool kickedF = false, kickedR = false;
         foreach (float l in lines)
         {
             if (l > ValidUntil) break;   // 路線改過，後面那段已經是別條路
-            if (lastFront < l && sF >= l) Kick(rb, rb.worldCenterOfMass + fwd * half, v);
-            if (lastRear < l && sR >= l) Kick(rb, rb.worldCenterOfMass - fwd * half, v);
+            if (!kickedF && lastFront < l && sF >= l) { kickedF = true; Kick(rb, rb.worldCenterOfMass + fwd * half, v); }
+            if (!kickedR && lastRear < l && sR >= l) { kickedR = true; Kick(rb, rb.worldCenterOfMass - fwd * half, v); }
         }
         lastFront = sF; lastRear = sR;
     }
 
     // 往上的速度變化：低速 0.35 m/s，每 1 m/s 多 0.12 m/s（強度可調）
+    // 以前每壓過一條都直接「加」往上的速度，空中也照踢：50 km/h、強度 1.2 時每條踢 2.4 m/s，前後輪各一下，
+    // 0.16 秒就加 4.8 m/s，重力只扣得掉 1.5 m/s → 越踢越高、車頭被抬起來，整台往斜上飛。
+    // 現在：那一端的輪子要貼著地面才踢；而且只把那一端「抬到」dv，已經在往上彈就不再加。
     void Kick(Rigidbody rb, Vector3 at, float v)
     {
         float dv = (0.35f + 0.12f * v) * spec.strength;
-        rb.AddForceAtPosition(Vector3.up * dv * rb.mass, at, ForceMode.Impulse);
+        if (!Grounded(rb, at)) return;   // 已經離地：壓不到凸起
+        float up = Vector3.Dot(rb.GetPointVelocity(at), Vector3.up);
+        float add = dv - Mathf.Max(0f, up);
+        if (add <= 0f) return;
+        rb.AddForceAtPosition(Vector3.up * add * rb.mass, at, ForceMode.Impulse);
+    }
+
+    static readonly RaycastHit[] groundHits = new RaycastHit[16];
+    // 這一端的車底離地面多近（車底以下 0.35 m 內有不是自己車子的東西＝著地）
+    bool Grounded(Rigidbody rb, Vector3 at)
+    {
+        var car = level.Car;
+        Bounds b = car.LocalBounds;
+        float bottom = rb.transform.TransformPoint(new Vector3(b.center.x, b.min.y, b.center.z)).y;
+        float reach = Mathf.Max(0f, at.y - bottom) + 0.35f;
+        int n = Physics.RaycastNonAlloc(at, Vector3.down, groundHits, reach, ~0, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < n; i++)
+        {
+            var c = groundHits[i].collider;
+            if (c == null || c.transform.IsChildOf(car.transform)) continue;
+            return true;
+        }
+        return false;
     }
 }
 

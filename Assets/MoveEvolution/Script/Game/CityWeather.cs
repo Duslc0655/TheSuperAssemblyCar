@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
@@ -10,6 +10,7 @@ using UnityEngine.UI;
 ///   強陣風：黃沙色的霾、風線和被吹跑的樹葉
 ///   淹水坑洞：陰天、灰綠色的霧、一點點雨
 /// 另外開場時畫面下方會播一段「怪天鎮氣象台」快報（打字機效果）。
+/// 2026-12-18 起：平常是晴天（跟自由組裝一樣），只有開進「午後雷陣雨」的藍色範圍才變成雷陣雨，開出來再變回晴天。
 /// 只在城市場景、有接委託時生效；不用改場景檔，也不用改其他人的程式（自己掛在 sceneLoaded 上）。
 /// 天空材質是複製一份再改，不會動到專案裡的 Default-Skybox。
 /// 想調顏色、霧、台詞：改下面的 Presets() 和 Lines()。
@@ -129,14 +130,25 @@ public class CityWeather : MonoBehaviour
     }
 
     Kind kind;
-    Preset p;
+    Preset p;          // 開進藍色雨區時要變成的樣子：午後雷陣雨（委託同時有風＝風雨交加）
     Light sun;
-    float baseSun;
+    float baseSun;     // 目前（晴天和雷雨混過）的太陽，閃電在這上面加亮
     Color baseSunColor;
+    float clearSun = 1f, clearAmbient = 1f;
+    Color clearSunColor = Color.white;
+    Material sky;
+    // 晴天天空原本的值（雨區外就是這個樣子，跟自由組裝一樣）
+    Color cTop, cBottom, cHorizon, cHalo, cTint;
+    float cDisc, cHaloC, cExp, cAtm;
     ParticleSystem rain, wind, leaves;
+    float rainMax, windMax, leavesMax;
     Transform follow;
     float nextBolt, boltT = -1f;
     Image flash;
+    LevelRunner level;
+    float storm;                       // 0 = 晴天、1 = 雷陣雨
+    float lastStorm = -1f, nextGi;
+    const float BlendTime = 1.5f;      // 進出雨區時，天色花幾秒變過去
 
     // 氣象台
     RectTransform tv;
@@ -148,62 +160,95 @@ public class CityWeather : MonoBehaviour
     void Begin(Commission c)
     {
         kind = KindOf(c);
-        p = Presets(kind);
-        ApplySky();
+        p = Presets(kind == Kind.Storm ? Kind.Storm : Kind.Thunder);
+        SetupSky();
         BuildParticles();
         BuildUi(c);
+        Blend(0f, true);   // 一開始是晴天
         nextBolt = Time.time + Random.Range(3f, 6f);
     }
 
     // ───────── 天色 ─────────
+    // 平常是晴天（卡通天空、沒有霧、場景原本的太陽）；車子開進「午後雷陣雨」的藍色範圍才慢慢變暗、下雨、打雷，開出來再變回晴天。
 
-    void ApplySky()
+    void SetupSky()
     {
-        // 底：卡通漸層天空（AtmosphereFx.TownSky）；找不到才用場景原本的天空
         var src = AtmosphereFx.TownSky;
         if (src == null) src = RenderSettings.skybox;
         if (src != null)
         {
-            var m = new Material(src) { name = "CityWeatherSky" };   // 複製，不改到原本的資產
-            // Unity 內建的 Procedural 天空
-            if (m.HasProperty("_SkyTint")) m.SetColor("_SkyTint", p.skyTint);
-            if (m.HasProperty("_Exposure")) m.SetFloat("_Exposure", p.exposure);
-            if (m.HasProperty("_AtmosphereThickness")) m.SetFloat("_AtmosphereThickness", p.atmosphere);
-            // 卡通漸層天空：天頂照天氣、地平線＝霧的顏色（遠景融進天空）、陰天把太陽藏起來
-            if (m.HasProperty("_SkyGradientTop"))
+            sky = new Material(src) { name = "CityWeatherSky" };   // 複製，不改到原本的資產
+            if (sky.HasProperty("_SkyTint")) cTint = sky.GetColor("_SkyTint");
+            if (sky.HasProperty("_Exposure")) cExp = sky.GetFloat("_Exposure");
+            if (sky.HasProperty("_AtmosphereThickness")) cAtm = sky.GetFloat("_AtmosphereThickness");
+            if (sky.HasProperty("_SkyGradientTop"))
             {
-                m.SetColor("_SkyGradientTop", p.skyTop);
-                m.SetColor("_SkyGradientBottom", p.fogColor);
-                m.SetColor("_HorizonLineColor", Color.Lerp(p.fogColor, Color.white, 0.2f));
-                m.SetFloat("_SunDiscMultiplier", m.GetFloat("_SunDiscMultiplier") * p.sunDisc);
-                m.SetFloat("_SunHaloContribution", m.GetFloat("_SunHaloContribution") * p.sunDisc);
-                m.SetColor("_SunHaloColor", Color.Lerp(p.fogColor, m.GetColor("_SunHaloColor"), p.sunDisc));
+                cTop = sky.GetColor("_SkyGradientTop"); cBottom = sky.GetColor("_SkyGradientBottom");
+                cHorizon = sky.GetColor("_HorizonLineColor"); cHalo = sky.GetColor("_SunHaloColor");
+                cDisc = sky.GetFloat("_SunDiscMultiplier"); cHaloC = sky.GetFloat("_SunHaloContribution");
             }
-            RenderSettings.skybox = m;
+            RenderSettings.skybox = sky;
         }
-        RenderSettings.fog = true;
-        RenderSettings.fogMode = FogMode.ExponentialSquared;
-        RenderSettings.fogColor = p.fogColor;
-        // 配備「大燈」：霧裡看得比較遠（霧變淡）
-        var eqp = TestDriveSession.Blueprint != null ? TestDriveSession.Blueprint.equip : null;
-        RenderSettings.fogDensity = p.fogDensity * (eqp != null && eqp.lights ? 0.55f : 1f);
-        RenderSettings.ambientIntensity = p.ambient;
-
+        clearAmbient = RenderSettings.ambientIntensity;
         sun = RenderSettings.sun;
         if (sun == null)
             foreach (var l in FindObjectsByType<Light>(FindObjectsSortMode.None))
                 if (l.type == LightType.Directional) { sun = l; break; }
-        if (sun != null)
-        {
-            sun.intensity = p.sunIntensity;
-            sun.color = p.sunColor;
-            baseSun = sun.intensity;
-            baseSunColor = sun.color;
-        }
-        DynamicGI.UpdateEnvironment();
+        if (sun != null) { clearSun = sun.intensity; clearSunColor = sun.color; }
     }
 
-    /// <summary>現在城市在下雨（輪胎用濕地抓地力）。</summary>
+    /// <summary>k：0 = 晴天、1 = 雷陣雨，中間照比例混。</summary>
+    void Blend(float k, bool force)
+    {
+        if (!force && Mathf.Abs(k - lastStorm) < 0.002f) return;
+        lastStorm = k;
+        if (sky != null)
+        {
+            if (sky.HasProperty("_SkyTint")) sky.SetColor("_SkyTint", Color.Lerp(cTint, p.skyTint, k));
+            if (sky.HasProperty("_Exposure")) sky.SetFloat("_Exposure", Mathf.Lerp(cExp, p.exposure, k));
+            if (sky.HasProperty("_AtmosphereThickness")) sky.SetFloat("_AtmosphereThickness", Mathf.Lerp(cAtm, p.atmosphere, k));
+            if (sky.HasProperty("_SkyGradientTop"))
+            {
+                sky.SetColor("_SkyGradientTop", Color.Lerp(cTop, p.skyTop, k));
+                sky.SetColor("_SkyGradientBottom", Color.Lerp(cBottom, p.fogColor, k));
+                sky.SetColor("_HorizonLineColor", Color.Lerp(cHorizon, Color.Lerp(p.fogColor, Color.white, 0.2f), k));
+                float disc = Mathf.Lerp(1f, p.sunDisc, k);
+                sky.SetFloat("_SunDiscMultiplier", cDisc * disc);
+                sky.SetFloat("_SunHaloContribution", cHaloC * disc);
+                sky.SetColor("_SunHaloColor", Color.Lerp(cHalo, Color.Lerp(p.fogColor, cHalo, p.sunDisc), k));
+            }
+        }
+        // 霧：晴天沒有霧；雨區裡照天氣起霧（配備「大燈」霧變淡）
+        var eqp = TestDriveSession.Blueprint != null ? TestDriveSession.Blueprint.equip : null;
+        RenderSettings.fog = k > 0.001f;
+        RenderSettings.fogMode = FogMode.ExponentialSquared;
+        RenderSettings.fogColor = p.fogColor;
+        RenderSettings.fogDensity = p.fogDensity * k * (eqp != null && eqp.lights ? 0.55f : 1f);
+        RenderSettings.ambientIntensity = Mathf.Lerp(clearAmbient, p.ambient, k);
+        baseSun = Mathf.Lerp(clearSun, p.sunIntensity, k);
+        baseSunColor = Color.Lerp(clearSunColor, p.sunColor, k);
+        if (sun != null && boltT < 0f) { sun.intensity = baseSun; sun.color = baseSunColor; }
+        SetRate(rain, rainMax * k);
+        SetRate(wind, windMax * k);
+        SetRate(leaves, leavesMax * k);
+        Wet = k > 0.5f;   // 雨區裡輪胎才是濕的
+        // 環境光跟著天空（很花效能，變化中每 0.25 秒更新一次，到底時再補一次）
+        if (force || k <= 0f || k >= 1f || Time.unscaledTime >= nextGi)
+        {
+            nextGi = Time.unscaledTime + 0.25f;
+            DynamicGI.UpdateEnvironment();
+        }
+    }
+
+    static void SetRate(ParticleSystem ps, float rate)
+    {
+        if (ps == null) return;
+        var em = ps.emission; em.rateOverTime = rate;
+        if (rate > 0.5f && !ps.isPlaying) ps.Play();
+        if (rate <= 0.5f && ps.isPlaying) ps.Stop(true, ParticleSystemStopBehavior.StopEmitting);
+    }
+
+    /// <summary>現在在下雨（輪胎用濕地抓地力）：只有在雷陣雨範圍裡。</summary>
     public static bool Wet;
 
     void OnDestroy() { Wet = false; }
@@ -214,27 +259,26 @@ public class CityWeather : MonoBehaviour
         holder.SetParent(transform, false);
         follow = holder;
 
-        Wet = p.rainRate > 0f;
         if (p.rainRate > 0f)
         {
             rain = LevelFx.Rain(holder);
             // 配備「雨刷」：鏡頭前的雨比較少，比較看得清楚
             var eqw = TestDriveSession.Blueprint != null ? TestDriveSession.Blueprint.equip : null;
-            var em = rain.emission; em.rateOverTime = p.rainRate * (eqw != null && eqw.wiper ? 0.4f : 1f);
+            rainMax = p.rainRate * (eqw != null && eqw.wiper ? 0.4f : 1f);
             var sh = rain.shape; sh.scale = new Vector3(44f, 0.5f, 44f);
             if (p.rainSlant > 0f)
             {
                 var vel = rain.velocityOverLifetime;
                 vel.x = new ParticleSystem.MinMaxCurve(p.rainSlant);
             }
-            rain.Play();
+            rain.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
         }
         if (p.windStreaks)
         {
             wind = LevelFx.Wind(holder);
             LevelFx.SetWindDirection(wind, new Vector3(16f, 0f, 3f));
-            var em = wind.emission; em.rateOverTime = 180f;
-            wind.Play();
+            windMax = 180f;
+            wind.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
         }
         if (p.leaves)
         {
@@ -244,14 +288,24 @@ public class CityWeather : MonoBehaviour
             main.startSize = new ParticleSystem.MinMaxCurve(0.12f, 0.25f);
             main.startColor = new ParticleSystem.MinMaxGradient(new Color(0.45f, 0.62f, 0.25f), new Color(0.75f, 0.55f, 0.20f));
             main.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
-            var em = leaves.emission; em.rateOverTime = 40f;
             var r = leaves.GetComponent<ParticleSystemRenderer>();
             r.renderMode = ParticleSystemRenderMode.Billboard;
             var rot = leaves.rotationOverLifetime; rot.enabled = true; rot.z = new ParticleSystem.MinMaxCurve(-6f, 6f);
             var noise = leaves.noise; noise.enabled = true; noise.strength = 1.5f; noise.frequency = 0.6f;
             LevelFx.SetWindDirection(leaves, new Vector3(12f, 0.6f, 2f));
-            leaves.Play();
+            leavesMax = 40f;
+            leaves.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
         }
+    }
+
+    /// <summary>玩家的車在「午後雷陣雨」藍色範圍裡。</summary>
+    bool InStormZone()
+    {
+        if (level == null) level = FindFirstObjectByType<LevelRunner>();
+        if (level == null || level.hazards == null) return false;
+        foreach (var h in level.hazards)
+            if (h != null && h is RainHazard && h.CarInside) return true;
+        return false;
     }
 
     // ───────── 每格 ─────────
@@ -266,7 +320,16 @@ public class CityWeather : MonoBehaviour
             follow.position = cam.transform.position + fwd.normalized * 10f + Vector3.down * 4f;
         }
 
-        if (p.lightning) Lightning();
+        storm = Mathf.MoveTowards(storm, InStormZone() ? 1f : 0f, Time.deltaTime / BlendTime);
+        Blend(storm, false);
+
+        if (p.lightning && storm > 0.6f) Lightning();
+        else if (boltT >= 0f)
+        {
+            boltT = -1f;
+            if (sun != null) { sun.intensity = baseSun; sun.color = baseSunColor; }
+            if (flash != null) flash.color = new Color(0.9f, 0.95f, 1f, 0f);
+        }
         UpdateTv();
     }
 

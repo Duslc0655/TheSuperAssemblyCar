@@ -52,6 +52,14 @@ public class FailCinematic : MonoBehaviour
     }
     /// <summary>KidCounter 在呼叫 FinishKidCounter 前設定，Play 時取走。</summary>
     public static StayPut PendingStay;
+    /// <summary>瓦斯桶大爆炸（GasBlast 在 Finish 前設定）：鏡頭不跟車，往後上方拉成遠景看整個連環爆和蘑菇雲。</summary>
+    public static Vector3? PendingWide;
+    /// <summary>爆炸震動（GasFx 呼叫）：鏡頭晃得更大、更快，慢慢消退。</summary>
+    public static float ShakeAmount;
+    public static void Shake(float a) { ShakeAmount = Mathf.Max(ShakeAmount, a); }
+    bool wide;
+    Vector3 wideCenter;
+    const float WideRadius = 30f, WideHeight = 11f;
     /// <summary>目前有沒有一個原地不動模式的運鏡在控制鏡頭。</summary>
     public static bool StayActive { get; private set; }
     StayPut stay;
@@ -68,6 +76,8 @@ public class FailCinematic : MonoBehaviour
         cam = Camera.main;
         var st = PendingStay;
         PendingStay = null;
+        var wc = PendingWide;
+        PendingWide = null;
         Transform body = lv != null && lv.Car != null ? lv.Car.VehicleTransform : null;
         if (cam == null || body == null)
         {
@@ -95,7 +105,13 @@ public class FailCinematic : MonoBehaviour
             return true;
         }
         focus = new GameObject("FailFocus").transform;
-        focus.position = body.position + Vector3.up * 0.3f;
+        if (wc.HasValue)
+        {
+            // 遠景模式：慢一點（0.35 倍）、久一點（4.2 秒），連環爆剛好在慢動作裡演完
+            wide = true; wideCenter = wc.Value; lastBody = wideCenter;
+            slowScale = 0.35f; slowHold = 4.2f; sweepDegrees = 25f;
+        }
+        focus.position = (wide ? wideCenter : body.position) + Vector3.up * 0.3f;
 
         // 從現在的追車鏡頭位置開始轉，切過去才不會跳
         Vector3 rel = cam.transform.position - focus.position;
@@ -211,8 +227,11 @@ public class FailCinematic : MonoBehaviour
         // 盯著主車體（方塊撞斷時主車體會換，所以每格重抓；車子不見了就看最後的位置）
         Transform body = level.Car != null ? level.Car.VehicleTransform : null;
         // 車子被救護拖吊車載走以後，鏡頭留在原地繼續繞
-        if (body != null && !TowCargo.Is(body) && body.gameObject.activeInHierarchy) lastBody = body.position;
-        focus.position = Vector3.Lerp(focus.position, lastBody + Vector3.up * 0.3f, 1f - Mathf.Exp(-6f * dt));
+        if (!wide && body != null && !TowCargo.Is(body) && body.gameObject.activeInHierarchy) lastBody = body.position;
+        // 遠景：看的點慢慢往上抬，蘑菇雲升起來時還在畫面裡
+        Vector3 lookAt = wide ? wideCenter + Vector3.up * (1f + 6f * Smooth((t - 1.2f) / 4f)) : lastBody + Vector3.up * 0.3f;
+        focus.position = Vector3.Lerp(focus.position, lookAt, 1f - Mathf.Exp(-6f * dt));
+        ShakeAmount *= Mathf.Exp(-2.5f * dt);
 
         PlaceShot(dt);
     }
@@ -276,8 +295,9 @@ public class FailCinematic : MonoBehaviour
         float e = Smooth(Mathf.Clamp01(t / CineLength));
         float yaw = yaw0 + side * sweepDegrees * e;
         if (t > CineLength) yaw += side * idleOrbitSpeed * (t - CineLength);
-        float r = Mathf.Lerp(radius0, radius0 * 0.8f, e);
-        float h = Mathf.Lerp(height0, lowHeight, e);
+        float ew = Smooth(Mathf.Clamp01((t - 0.1f) / 1.4f));   // 遠景：1.4 秒內往後上方拉開
+        float r = wide ? Mathf.Lerp(radius0, WideRadius, ew) : Mathf.Lerp(radius0, radius0 * 0.8f, e);
+        float h = wide ? Mathf.Lerp(height0, WideHeight, ew) : Mathf.Lerp(height0, lowHeight, e);
 
         Vector3 dir = Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
         Vector3 from = focus.position;
@@ -294,11 +314,15 @@ public class FailCinematic : MonoBehaviour
 
         // 慢動作時鏡頭推近（FOV 變窄），回速後放鬆一點；晃動也跟著小一點
         bool slow = t < dropTime + slowHold;
-        float fovTarget = slow ? fov0 * 0.78f : fov0 * 0.9f;
+        float fovTarget = wide ? fov0 * 1.1f : slow ? fov0 * 0.78f : fov0 * 0.9f;
         var lens = shotCam.m_Lens;
         lens.FieldOfView = dt > 0f ? Mathf.Lerp(lens.FieldOfView, fovTarget, 1f - Mathf.Exp(-3f * dt)) : lens.FieldOfView;
         shotCam.m_Lens = lens;
-        if (noise != null) noise.m_AmplitudeGain = slow ? 0.5f : 0.3f;
+        if (noise != null)
+        {
+            noise.m_AmplitudeGain = (slow ? 0.5f : 0.3f) + ShakeAmount;
+            noise.m_FrequencyGain = 1f + ShakeAmount * 4f;
+        }
     }
 
     float ClearDistance(Vector3 from, Vector3 dir, float len)
@@ -337,6 +361,8 @@ public class FailCinematic : MonoBehaviour
     void OnDestroy()
     {
         // 換場景（回車廠、R 重來）時一定要把時間還原
+        ShakeAmount = 0f;
+        PendingWide = null;
         Time.timeScale = 1f;
         if (baseFixed > 0f) Time.fixedDeltaTime = baseFixed;
         if (startCam != null) Destroy(startCam.gameObject);

@@ -539,18 +539,108 @@ public class WindHazard : Hazard
 }
 
 // ───────────────────────── 卡車掉瓦斯桶 ─────────────────────────
+// 路邊停一台載滿瓦斯桶的卡車（Blender 做的 Props/GasTruck，貨斗上 16 顆），屁股朝著瓦斯桶要滾過去的方向。
+// 卡車盡量垂直路邊停（屁股貼路緣、車身伸出路外），放不下就往前後找，再不行就停在路肩、屁股朝玩家。
+// 玩家開到前面 30 m：卡車屁股滾出 3 顆瓦斯桶（Props/GasCan）。撞到瓦斯桶（或用力撞上卡車）→ GasBlast 連環大爆炸。
 public class BarrelHazard : Hazard
 {
     public override string Title => "前方卡車掉落瓦斯桶";
     public override Color MarkerColor => new Color(1f, 0.3f, 0.2f, 0.45f);
     public override bool Locked => Entered || dropped;
-    bool dropped;
+    bool dropped, collidersOn;
     float sDrop;
     readonly List<GameObject> barrels = new List<GameObject>();
+    readonly List<GameObject> truckCans = new List<GameObject>();
+    Transform truck;
+    Vector3 rollDir;            // 瓦斯桶滾出去的方向（＝卡車屁股朝的方向）
+    const float TruckHalfLen = 3.55f;
+    const float CanRadius = 0.234f, CanLength = 1.29f;
+    public GasBlast Blast { get; private set; }
 
     protected override void Build()
     {
         sDrop = (sStart + sEnd) * 0.5f;
+        PlaceTruck();
+        Blast = gameObject.AddComponent<GasBlast>();
+        Blast.Setup(level, truck, truckCans, barrels);
+        foreach (var h in GetComponentsInChildren<GasHit>(true)) h.blast = Blast;
+    }
+
+    void PlaceTruck()
+    {
+        float[] tries = { 0f, 5f, -5f, 10f, -10f, 15f, -15f, 20f, -20f };
+        bool found = false;
+        Vector3 tPos = Vector3.zero; Quaternion tRot = Quaternion.identity;
+        foreach (float ds in tries)
+        {
+            float s = sDrop + ds;
+            if (s < 5f || s > level.TotalLength - 5f) continue;
+            Vector3 p = level.PointAt(s), d = level.DirAt(s);
+            Vector3 rtv = Vector3.Cross(Vector3.up, d);
+            Vector3 c; float hw = level.net.HalfWidthNear(p, out c);
+            foreach (float sign in new[] { 1f, -1f })
+            {
+                Vector3 side = rtv * sign;
+                Vector3 pos = c + side * (hw + 0.4f + TruckHalfLen);
+                pos.y = LevelFx.GroundY(pos, p.y);
+                Quaternion rot = Quaternion.LookRotation(side, Vector3.up);   // 車頭朝路外、屁股朝馬路
+                if (Blocked(pos, rot)) continue;
+                tPos = pos; tRot = rot; rollDir = -side; sDrop = s; found = true;
+                break;
+            }
+            if (found) break;
+        }
+        if (!found)
+        {
+            // 路邊都是房子：停在路肩、車頭朝前，瓦斯桶從屁股往玩家這邊滾
+            Vector3 p = level.PointAt(sDrop), d = level.DirAt(sDrop);
+            Vector3 rtv = Vector3.Cross(Vector3.up, d);
+            Vector3 c; float hw = level.net.HalfWidthNear(p, out c);
+            tPos = c + rtv * Mathf.Max(0f, hw - 1.3f) + d * 6f;
+            tPos.y = LevelFx.GroundY(tPos, p.y);
+            tRot = Quaternion.LookRotation(d, Vector3.up);
+            rollDir = -d;
+        }
+
+        var prefab = Resources.Load<GameObject>("Props/GasTruck");
+        if (prefab != null) truck = Instantiate(prefab, transform).transform;
+        else
+        {
+            truck = new GameObject().transform;
+            truck.SetParent(transform, false);
+            LevelFx.Prim(PrimitiveType.Cube, truck, Vector3.zero, new Vector3(2.3f, 2.2f, 7f), new Color(0.3f, 0.5f, 0.8f)).transform.localPosition = new Vector3(0f, 1.5f, 0f);
+        }
+        truck.name = "GasTruck";
+        truck.SetPositionAndRotation(tPos, tRot);
+        var box = truck.gameObject.AddComponent<BoxCollider>();
+        box.center = new Vector3(0f, 1.54f, 0f);
+        box.size = new Vector3(2.28f, 2.16f, 6.99f);
+        truck.gameObject.AddComponent<GasHit>().truckBody = true;
+        foreach (var t in truck.GetComponentsInChildren<Transform>())
+        {
+            if (!t.name.StartsWith("GasCan_")) continue;
+            var cc = t.gameObject.AddComponent<CapsuleCollider>();
+            cc.direction = 1; cc.radius = CanRadius; cc.height = CanLength;
+            t.gameObject.AddComponent<GasHit>();
+            truckCans.Add(t.gameObject);
+        }
+        // 顯示出來之前沒有碰撞（看不到的東西不能撞到）
+        foreach (var col in truck.GetComponentsInChildren<Collider>(true)) col.enabled = false;
+    }
+
+    static readonly Collider[] overlap = new Collider[16];
+    bool Blocked(Vector3 pos, Quaternion rot)
+    {
+        Vector3 center = pos + rot * new Vector3(0f, 1.7f, 0f);   // 離地 0.7～2.7 m：地面、路緣不算
+        int n = Physics.OverlapBoxNonAlloc(center, new Vector3(1.25f, 1f, TruckHalfLen), overlap, rot, ~0, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < n; i++)
+        {
+            var c = overlap[i];
+            if (c == null || c.attachedRigidbody != null) continue;   // 會動的（車子）不算
+            if (c.transform.IsChildOf(level.transform)) continue;     // 關卡自己的東西不算
+            return true;
+        }
+        return false;
     }
 
     public override float NpcLimitAt(float s)
@@ -561,6 +651,11 @@ public class BarrelHazard : Hazard
     protected override void Update()
     {
         base.Update();
+        if (!collidersOn && Revealed && truck != null)
+        {
+            collidersOn = true;
+            foreach (var col in truck.GetComponentsInChildren<Collider>(true)) col.enabled = true;
+        }
         if (dropped || level == null || level.Finished) return;
         if (PlayerOnRoute && level.ProgressS > sDrop - 30f && level.ProgressS < sDrop)
         {
@@ -572,26 +667,38 @@ public class BarrelHazard : Hazard
 
     void Drop()
     {
-        Vector3 lane = level.PointAt(sDrop);
-        Vector3 d = level.DirAt(sDrop);
-        Vector3 rt = Vector3.Cross(Vector3.up, d);
-        Vector3 c; float hw = level.net.HalfWidthNear(lane, out c);
-        float y = LevelFx.GroundY(lane, lane.y);
+        var prefab = Resources.Load<GameObject>("Props/GasCan");
+        Vector3 R = rollDir;
+        Vector3 axis = Vector3.Cross(Vector3.up, R);   // 瓦斯桶躺平，軸跟滾的方向垂直
+        Vector3 from = truck != null ? truck.TransformPoint(new Vector3(0f, 1.7f, -3.3f)) : level.PointAt(sDrop) + Vector3.up;
         for (int k = 0; k < 3; k++)
         {
-            Vector3 p = c + rt * (hw - 0.6f) + d * (k - 1) * 2.5f;
-            p.y = y + 0.4f + k * 0.15f;
-            var b = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            Vector3 p = from + axis * ((k - 1) * 0.8f) + Vector3.up * (k * 0.15f) + R * 0.6f;
+            GameObject b;
+            if (prefab != null)
+            {
+                b = Instantiate(prefab, transform);
+                var cc = b.AddComponent<CapsuleCollider>();
+                cc.direction = 1; cc.radius = CanRadius; cc.height = CanLength;
+            }
+            else
+            {
+                b = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                b.transform.SetParent(transform, true);
+                b.transform.localScale = new Vector3(0.47f, 0.645f, 0.47f);
+                b.GetComponent<Renderer>().sharedMaterial = LevelFx.Lit(new Color(0.2f, 0.45f, 0.85f));
+            }
             b.name = "GasBarrel";
-            b.transform.SetParent(transform, true);
             b.transform.position = p;
-            b.transform.rotation = Quaternion.LookRotation(Vector3.up, d) ;   // 躺平，軸沿著行進方向，才會橫向滾
-            b.transform.localScale = new Vector3(0.6f, 0.45f, 0.6f);
-            b.GetComponent<Renderer>().sharedMaterial = LevelFx.Lit(new Color(0.2f, 0.45f, 0.85f));
+            b.transform.rotation = Quaternion.LookRotation(Vector3.up, axis);   // 長軸（Y）橫著放
             var rb = b.AddComponent<Rigidbody>();
-            rb.mass = 2f;
-            rb.linearVelocity = -rt * (3.2f + k * 0.5f);
-            rb.angularVelocity = d * (6f + k);
+            rb.mass = 8f;
+            rb.interpolation = RigidbodyInterpolation.Interpolate;
+            rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+            float v = 3.2f + k * 0.5f;
+            rb.linearVelocity = R * v;
+            rb.angularVelocity = axis * (v / CanRadius);   // 滾動（不打滑）
+            b.AddComponent<GasHit>().blast = Blast;
             barrels.Add(b);
         }
         Invoke(nameof(Cleanup), 20f);
@@ -599,6 +706,7 @@ public class BarrelHazard : Hazard
 
     void Cleanup()
     {
+        if (Blast != null && Blast.Blown) return;
         foreach (var b in barrels) if (b != null) Destroy(b);
         barrels.Clear();
     }

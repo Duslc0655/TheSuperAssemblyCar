@@ -675,6 +675,23 @@ public class TripMonitor : MonoBehaviour
         rb.angularVelocity = Random.insideUnitSphere * 6f;
     }
 
+    /// <summary>爆炸：所有乘客變 ragdoll，往爆炸的反方向、往上炸飛。</summary>
+    public void BlastPassengers(Vector3 center, float speed)
+    {
+        foreach (var r in riders)
+        {
+            if (r.visual == null) continue;
+            ThrowPassenger(r.visual);
+            Vector3 dir = r.visual.transform.position - center; dir.y = 0f;
+            dir = (dir.sqrMagnitude > 1e-4f ? dir.normalized * 0.7f : Vector3.zero) + Vector3.up;
+            dir.Normalize();
+            var pa = r.visual.GetComponent<PassengerAvatar>();
+            if (pa != null) { pa.AddVelocity(dir * speed, Random.insideUnitSphere * 8f); continue; }
+            var rb = r.visual.GetComponent<Rigidbody>();
+            if (rb != null) { rb.linearVelocity += dir * speed; rb.angularVelocity += Random.insideUnitSphere * 8f; }
+        }
+    }
+
     System.Collections.IEnumerator IgnoreCarBriefly(GameObject person, Transform carRoot, float seconds)
     {
         var mine = person.GetComponentsInChildren<Collider>();

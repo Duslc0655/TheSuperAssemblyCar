@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
@@ -284,7 +284,21 @@ public class SimpleVehicle : MonoBehaviour, IVehicleController
         Destroy(holder);
         av.name = "Rider";
         if (pa.animator) pa.animator.cullingMode = AnimatorCullingMode.CullCompletely;   // 路上很多台：看不到就不算動畫
-        // 每個人隨機換衣服、褲子、膚色、髮色
+        RandomLook(av);   // 每個人隨機換衣服、褲子、膚色、髮色
+        // 手抓龍頭：車身網格裡「座位前方、最高的那一圈」頂點，左右兩端當握把
+        Vector3 gl, gr;
+        if (FindGrips(seatLocal, out gl, out gr))
+        {
+            var tl = new GameObject("Grip_L").transform; tl.SetParent(transform, false); tl.localPosition = gl;
+            var tr = new GameObject("Grip_R").transform; tr.SetParent(transform, false); tr.localPosition = gr;
+            pa.SetHands(tl, tr, null, null);
+        }
+        return true;
+    }
+
+    /// <summary>路人 NPC 模型隨機換衣服、褲子、膚色、髮色（騎士、被抬出來的汽車駕駛都用）。</summary>
+    public static void RandomLook(GameObject av)
+    {
         var smr = av.GetComponentInChildren<SkinnedMeshRenderer>();
         if (smr != null)
         {
@@ -303,15 +317,6 @@ public class SimpleVehicle : MonoBehaviour, IVehicleController
                 smr.SetPropertyBlock(mpb, i);
             }
         }
-        // 手抓龍頭：車身網格裡「座位前方、最高的那一圈」頂點，左右兩端當握把
-        Vector3 gl, gr;
-        if (FindGrips(seatLocal, out gl, out gr))
-        {
-            var tl = new GameObject("Grip_L").transform; tl.SetParent(transform, false); tl.localPosition = gl;
-            var tr = new GameObject("Grip_R").transform; tr.SetParent(transform, false); tr.localPosition = gr;
-            pa.SetHands(tl, tr, null, null);
-        }
-        return true;
     }
 
     // 安全帽：西瓜皮 40%、3/4 罩 30%、全罩 30%，隨機顏色。掛在頭骨上，摔車 ragdoll 也會跟著頭飛

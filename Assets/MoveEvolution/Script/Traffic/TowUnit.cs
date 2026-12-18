@@ -329,7 +329,43 @@ public class TowUnit : MonoBehaviour
 
     // ───────── 場復 ─────────
 
-    class Crew { public Transform t; public Transform body; public float phase; }
+    class Crew
+    {
+        public Transform t; public Transform body; public float phase;
+        public Animator anim;          // 醫護人員模型（Blender 做的動畫）；沒有模型時是膠囊，anim = null
+        public string move = "Walk";   // 走路時播哪一個：一般走路／捧著碎片走／抬擔架
+        public bool holding;           // 手上捧著碎片：停下來時維持捧著的姿勢
+        public string cur;
+    }
+
+    // 各種走法的動畫，原速播放時一秒走幾公尺（照 Blender 的步幅算）：實際速度除以它 = 動畫要播多快，腳才不會滑
+    static float Stride(string s) => s == "CarryParts" ? 0.88f : s == "CarryStretcher" ? 0.6f : 1.0f;
+
+    void Anim(Crew c, string s, float fade = 0.2f)
+    {
+        if (c.anim == null || c.cur == s) return;
+        c.cur = s;
+        c.anim.speed = 1f;
+        c.anim.CrossFadeInFixedTime(s, fade);
+    }
+
+    void IdleAnim(Crew c)
+    {
+        if (c.anim == null) return;
+        if (!c.holding) { Anim(c, "Idle"); return; }
+        if (c.cur == "Hold") return;
+        c.cur = "Hold";
+        c.anim.speed = 1f;
+        c.anim.CrossFade("PickUp", 0.2f, 0, 0.95f);   // 撿碎片動畫的最後：雙手捧在胸前
+    }
+
+    // 兩手中間、往前一點：碎片放這裡
+    static Vector3 Hands(Crew c)
+    {
+        var l = c.anim.GetBoneTransform(HumanBodyBones.LeftHand); var r = c.anim.GetBoneTransform(HumanBodyBones.RightHand);
+        if (l == null || r == null) return c.t.position + Vector3.up * 1.0f + c.t.forward * 0.3f;
+        return (l.position + r.position) * 0.5f + c.t.forward * 0.06f;
+    }
 
     static Material crewMat, helmetMat, injuredMat, stretcherMat;
     static Material M(ref Material m, Color c)
@@ -363,6 +399,15 @@ public class TowUnit : MonoBehaviour
         p.y = Ground(p);
         root.position = p;
         root.rotation = Quaternion.LookRotation(transform.right, Vector3.up);
+        var prefab = Resources.Load<GameObject>("Characters/Paramedic");
+        if (prefab != null)
+        {
+            var av = Instantiate(prefab, root, false);
+            av.name = "Paramedic";
+            var an = av.GetComponent<Animator>();
+            if (an != null) { an.applyRootMotion = false; an.cullingMode = AnimatorCullingMode.CullUpdateTransforms; an.Play("Idle", 0, 0f); }
+            return new Crew { t = root, body = av.transform, phase = Random.value * 6f, anim = an, cur = "Idle" };
+        }
         var body = Prim(PrimitiveType.Capsule, root, new Vector3(0f, 0.85f, 0f), new Vector3(0.5f, 0.85f, 0.42f), M(ref crewMat, new Color(0.78f, 0.93f, 0.08f)), "Body").transform;
         Prim(PrimitiveType.Sphere, body, new Vector3(0f, 1.0f, 0f), new Vector3(0.62f, 0.34f, 0.74f), M(ref helmetMat, new Color(0.95f, 0.95f, 0.95f)), "Helmet");
         Prim(PrimitiveType.Cube, body, new Vector3(0f, 0.15f, 0f), new Vector3(1.02f, 0.1f, 1.02f), M(ref helmetMat, new Color(0.95f, 0.95f, 0.95f)), "Band");
@@ -382,17 +427,25 @@ public class TowUnit : MonoBehaviour
         return y;
     }
 
-    void Step(Crew c, Vector3 dir, float speed, float dt)
+    // animMove：位置由別人算好（抬擔架）時，用這個速度決定走路動畫
+    void Step(Crew c, Vector3 dir, float speed, float dt, float animMove = -1f)
     {
         Vector3 p = c.t.position + dir * speed * dt;
         p.y = Ground(p);
         c.t.position = p;
         if (dir.sqrMagnitude > 1e-4f) c.t.rotation = Quaternion.Slerp(c.t.rotation, Quaternion.LookRotation(dir, Vector3.up), 1f - Mathf.Exp(-10f * dt));
+        if (c.anim != null)
+        {
+            float mv = animMove >= 0f ? animMove : speed;
+            if (mv > 0.05f) { Anim(c, c.move); c.anim.speed = Mathf.Clamp(mv / Stride(c.move), 0.6f, 1.7f); }
+            else IdleAnim(c);
+            return;
+        }
         c.phase += dt * 9f;
         c.body.localPosition = new Vector3(0f, 0.85f + Mathf.Abs(Mathf.Sin(c.phase)) * 0.06f, 0f);
     }
 
-    IEnumerator WalkTo(Crew c, Vector3 target, float speed = 1.9f)
+    IEnumerator WalkTo(Crew c, Vector3 target, float speed = 1.6f)
     {
         float t = 0f;
         while (c.t != null && t < 25f)
@@ -404,12 +457,14 @@ public class TowUnit : MonoBehaviour
             t += dt;
             yield return null;
         }
+        if (c.t != null) IdleAnim(c);
     }
 
     // 兩個人抬擔架一起走：前後各一人，擔架在中間
-    IEnumerator WalkPair(Crew a, Crew b, Transform stretcher, Vector3 target, float speed = 1.5f)
+    IEnumerator WalkPair(Crew a, Crew b, Transform stretcher, Vector3 target, float speed = 1.0f)
     {
         Vector3 center = (a.t.position + b.t.position) * 0.5f;
+        a.move = b.move = "CarryStretcher";
         float t = 0f;
         while (t < 30f)
         {
@@ -419,13 +474,15 @@ public class TowUnit : MonoBehaviour
             Vector3 dir = to.normalized;
             center += dir * Mathf.Min(speed * dt, to.magnitude);
             a.t.position = center + dir * 1.0f; b.t.position = center - dir * 1.0f;
-            Step(a, dir, 0f, dt); Step(b, dir, 0f, dt);
+            Step(a, dir, 0f, dt, speed); Step(b, dir, 0f, dt, speed);
             Vector3 sp = center; sp.y = Ground(center) + 0.95f;
             stretcher.position = sp;
             stretcher.rotation = Quaternion.LookRotation(dir, Vector3.up);
             t += dt;
             yield return null;
         }
+        a.move = b.move = "Walk";
+        IdleAnim(a); IdleAnim(b);
     }
 
     IEnumerator Run(IEnumerator e, System.Action done)
@@ -541,7 +598,28 @@ public class TowUnit : MonoBehaviour
         f.Normalize();
         Vector3 left = -Vector3.Cross(Vector3.up, f);
         Vector3 p = vehicle.position + left * (width * 0.5f + 0.8f);
-        p.y = Ground(p) + 0.25f;
+        float gy = Ground(p);
+        // 路人 NPC 模型躺在車門旁（沒有模型才用膠囊）
+        var prefab = Resources.Load<GameObject>("Characters/NPC_Generic");
+        if (prefab != null)
+        {
+            var holder = new GameObject("InjuredHolder");
+            holder.SetActive(false);
+            var av = Instantiate(prefab, holder.transform);
+            av.name = "Injured";
+            av.transform.SetParent(null, true);
+            Destroy(holder);
+            SimpleVehicle.RandomLook(av);
+            var pa = av.GetComponent<PassengerAvatar>();
+            if (pa != null)
+            {
+                Vector3 hp = p; hp.y = gy + 0.12f;
+                pa.Lie(null, hp, f);
+                return av.transform;
+            }
+            Destroy(av);
+        }
+        p.y = gy + 0.25f;
         var g = GameObject.CreatePrimitive(PrimitiveType.Capsule);
         g.name = "Injured";
         Destroy(g.GetComponent<Collider>());
@@ -557,7 +635,9 @@ public class TowUnit : MonoBehaviour
         foreach (var inj in new List<Transform>(injured))
         {
             if (inj == null || TowCargo.Is(inj)) continue;
-            Vector3 p = inj.position;
+            var ipa = inj.GetComponent<PassengerAvatar>();
+            Vector3 p = ipa != null && ipa.hips != null ? ipa.hips.position : inj.position;   // 人物模型：以屁股為中心（根物件可能在腳底）
+            p.y = Ground(p);
             Vector3 toTruck = door.position - p; toTruck.y = 0f;
             Vector3 dir = toTruck.sqrMagnitude > 1e-4f ? toTruck.normalized : transform.right;
             int arrived = 0;
@@ -575,9 +655,18 @@ public class TowUnit : MonoBehaviour
             stretcher.rotation = Quaternion.LookRotation(dir, Vector3.up);
             Prim(PrimitiveType.Cube, stretcher, Vector3.zero, new Vector3(0.6f, 0.06f, 1.9f), M(ref stretcherMat, new Color(0.95f, 0.6f, 0.1f)), "Bed");
             MakeCargo(inj);
-            inj.SetParent(stretcher, true);
-            inj.localPosition = new Vector3(0f, 0.25f, 0f);
-            inj.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            var pa = inj.GetComponent<PassengerAvatar>();
+            if (pa != null)
+            {
+                // 人物模型（ragdoll 倒在地上的、或被抬出來的駕駛）：骨頭收回來，平躺在擔架上，頭朝前
+                pa.Lie(stretcher, stretcher.position + Vector3.up * (0.03f + 0.12f * inj.lossyScale.y), stretcher.forward);
+            }
+            else
+            {
+                inj.SetParent(stretcher, true);
+                inj.localPosition = new Vector3(0f, 0.25f, 0f);
+                inj.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            }
             yield return new WaitForSeconds(0.5f);
             yield return StartCoroutine(WalkPair(a, b, stretcher, door.position + transform.right * 1.2f));
             yield return new WaitForSeconds(0.3f);
@@ -614,6 +703,11 @@ public class TowUnit : MonoBehaviour
             }
             if (pick == null) break;
             yield return StartCoroutine(WalkTo(c, pick.position));
+            if (c.t == null) yield break;
+            // 蹲下撿（Med_PickUp）：第 28 格雙手抓到地上的東西 → 碎片收到手上，跟著手站起來
+            if (c.anim != null) { Anim(c, "PickUp", 0.15f); yield return new WaitForSeconds(28f / 30f); }
+            if (c.t == null) yield break;
+            Transform grip = c.anim != null ? c.anim.GetBoneTransform(HumanBodyBones.RightHand) : null;
             hand.Clear();
             foreach (var t in debris)
             {
@@ -621,16 +715,38 @@ public class TowUnit : MonoBehaviour
                 if (t == null || TowCargo.Is(t)) continue;
                 if (RescueService.Flat(t.position - c.t.position) > 2.5f) continue;
                 MakeCargo(t);
-                t.SetParent(c.t, true);
-                t.localPosition = new Vector3(Random.Range(-0.2f, 0.2f), 1.1f + hand.Count * 0.08f, 0.45f);
+                if (grip != null)
+                {
+                    t.SetParent(grip, true);
+                    t.position = Hands(c) + c.t.right * Random.Range(-0.08f, 0.08f) + Vector3.up * hand.Count * 0.05f;
+                }
+                else
+                {
+                    t.SetParent(c.t, true);
+                    t.localPosition = new Vector3(Random.Range(-0.2f, 0.2f), 1.1f + hand.Count * 0.08f, 0.45f);
+                }
                 hand.Add(t);
             }
-            yield return new WaitForSeconds(0.3f);
+            if (c.anim != null) { c.holding = true; yield return new WaitForSeconds((54f - 28f) / 30f); }   // 站起來、捧到胸前
+            else yield return new WaitForSeconds(0.3f);
             if (c.t == null) yield break;
             float side = Vector3.Dot(c.t.position - transform.position, transform.right) >= 0f ? 1f : -1f;
+            if (c.anim != null) { c.move = "CarryParts"; c.cur = null; }   // 雙手捧著走過去
             yield return StartCoroutine(WalkTo(c, SidePoint(2.5f, side * 1.8f)));
+            if (c.t == null) yield break;
+            if (c.anim != null && bed != null)
+            {
+                // 面向平台，往上丟（Med_Toss）：第 14 格手舉到最高、碎片出手
+                Vector3 fb = bed.position - c.t.position; fb.y = 0f;
+                if (fb.sqrMagnitude > 1e-4f) c.t.rotation = Quaternion.LookRotation(fb.normalized, Vector3.up);
+                Anim(c, "Toss", 0.1f);
+                yield return new WaitForSeconds(13f / 30f);
+            }
             foreach (var t in hand) if (t != null) StartCoroutine(TossToBed(t, 0.5f));
-            yield return new WaitForSeconds(0.4f);
+            c.holding = false;
+            c.move = "Walk";
+            yield return new WaitForSeconds(c.anim != null ? 26f / 30f : 0.4f);   // 丟完手收回來
+            if (c.anim != null) c.cur = null;
         }
     }
 

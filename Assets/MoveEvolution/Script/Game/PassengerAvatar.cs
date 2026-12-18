@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
@@ -35,6 +35,10 @@ public class PassengerAvatar : MonoBehaviour
         { "阿傑", "Characters/AhJie" },
         { "陳先生", "Characters/MrChen" },
         { "孫子", "Characters/Grandson" },
+        { "兒子", "Characters/ChenSon" },   // 陳先生的兒子
+        { "阿哲", "Characters/AhZhe" },
+        { "阿明", "Characters/AhMing" },
+        { "朋友", "Characters/ZheFriend" },   // 阿哲的朋友
     };
 
     public static GameObject LoadPrefab(string passengerName)
@@ -43,7 +47,41 @@ public class PassengerAvatar : MonoBehaviour
         return Library.TryGetValue(passengerName, out path) ? Resources.Load<GameObject>(path) : null;
     }
 
-    void Awake() { SetPhysics(false); }
+    void Awake()
+    {
+        SetPhysics(false);
+        // 記住骨頭的原始姿勢（站直、手放兩側）：被抬上擔架時把散開的 ragdoll 擺回來平躺
+        if (hips != null)
+        {
+            hipsParent = hips.parent;
+            foreach (var t in hips.GetComponentsInChildren<Transform>(true)) rest.Add((t, t.localPosition, t.localRotation));
+        }
+    }
+
+    Transform hipsParent;
+    readonly List<(Transform t, Vector3 p, Quaternion r)> rest = new List<(Transform, Vector3, Quaternion)>();
+    /// <summary>平躺中（擔架上／地上）：骨頭收回角色底下，跟著根物件走。</summary>
+    public bool Lying { get; private set; }
+
+    /// <summary>
+    /// 平躺：關掉物理和動畫，骨頭擺回原始姿勢，臉朝上、頭朝 headDir，屁股放在 hipsWorld。
+    /// 用在：救護人員把 ragdoll 的傷者抬上擔架、汽車駕駛被抬出來躺在車旁。
+    /// </summary>
+    public void Lie(Transform parent, Vector3 hipsWorld, Vector3 headDir)
+    {
+        Lying = true;
+        if (animator) animator.enabled = false;
+        SetPhysics(false);
+        if (bodies != null) foreach (var rb in bodies) if (rb) { rb.interpolation = RigidbodyInterpolation.None; }
+        var marker = GetComponent<Rigidbody>(); if (marker) marker.detectCollisions = false;
+        transform.SetParent(parent, true);
+        if (hips != null && hipsParent != null && hips.parent != hipsParent) hips.SetParent(hipsParent, false);
+        foreach (var x in rest) if (x.t) { x.t.localPosition = x.p; x.t.localRotation = x.r; }
+        headDir.y = 0f;
+        if (headDir.sqrMagnitude < 1e-4f) headDir = Vector3.forward;
+        transform.rotation = Quaternion.LookRotation(Vector3.up, headDir.normalized);   // 臉朝上，頭朝前
+        if (hips) transform.position += hipsWorld - hips.position;
+    }
 
     public void Bind(VehicleDriver vehicle) { car = vehicle; }
 
@@ -58,9 +96,32 @@ public class PassengerAvatar : MonoBehaviour
         if (pivot != null) pivotBase = pivot.localRotation;
     }
 
+    // ── 汽車的乘客（不是開車的人）：雙手放在大腿上，不跟著方向盤轉 ──
+    bool lapMode;
+    public void SetLapHands() { lapMode = true; }
+
+    void LapGoal(AvatarIKGoal goal, AvatarIKHint hint, HumanBodyBones upperLeg, HumanBodyBones lowerLeg, float side)
+    {
+        var ul = animator.GetBoneTransform(upperLeg); var ll = animator.GetBoneTransform(lowerLeg);
+        if (ul == null || ll == null) { animator.SetIKPositionWeight(goal, 0f); return; }
+        float s = transform.lossyScale.x;
+        // 大腿上、靠近膝蓋的地方（大腿厚度往上一點、稍微往內）
+        Vector3 p = Vector3.Lerp(ul.position, ll.position, 0.65f) + transform.up * 0.07f * s - transform.right * side * 0.02f * s;
+        animator.SetIKPositionWeight(goal, 1f);
+        animator.SetIKPosition(goal, p);
+        animator.SetIKHintPositionWeight(hint, 0.6f);
+        animator.SetIKHintPosition(hint, p + transform.right * side * 0.18f * s - transform.forward * 0.2f * s + transform.up * 0.1f * s);
+    }
+
     void OnAnimatorIK(int layerIndex)
     {
         if (IsRagdoll || animator == null) return;
+        if (lapMode)
+        {
+            LapGoal(AvatarIKGoal.LeftHand, AvatarIKHint.LeftElbow, HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg, -1f);
+            LapGoal(AvatarIKGoal.RightHand, AvatarIKHint.RightElbow, HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg, 1f);
+            return;
+        }
         HandGoal(AvatarIKGoal.LeftHand, AvatarIKHint.LeftElbow, HumanBodyBones.LeftUpperArm, handL, -1f);
         HandGoal(AvatarIKGoal.RightHand, AvatarIKHint.RightElbow, HumanBodyBones.RightUpperArm, handR, 1f);
     }
@@ -191,11 +252,11 @@ public class PassengerAvatar : MonoBehaviour
     void LateUpdate()
     {
         if (!IsRagdoll && rideMode && !reachFitted && animator && rideStart >= 0f && Time.time - rideStart > 0.3f && (handL != null || handR != null)) FitReach();
-        if (IsRagdoll && hips) transform.position = hips.position;
+        if (IsRagdoll && hips && !Lying) transform.position = hips.position;
     }
 
     void OnDestroy()
     {
-        if (IsRagdoll && hips && hips.parent == null) Destroy(hips.gameObject);
+        if (IsRagdoll && hips && hips.parent == null) Destroy(hips.gameObject);   // 平躺後骨頭已經收回來，跟著一起刪
     }
 }

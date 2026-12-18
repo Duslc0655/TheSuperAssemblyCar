@@ -52,6 +52,7 @@ public class KidCounter : MonoBehaviour
     Quaternion kidRot0;
     Vector3 kidScale0;
     float halfH;
+    Animator kidAnim;        // 小學生模型：出拳用 Blender 做好的 Kid_Punch，照下面的時間軸一格一格對上（沒有模型才用舊的膠囊動作）
 
     // 出拳動作（真實秒數）
     const float WindStart = 0.84f;   // 開始後仰蓄力
@@ -107,7 +108,8 @@ public class KidCounter : MonoBehaviour
             if (brain != null && brain.enabled) brain.enabled = false; else brain = null;
         }
 
-        K = kid.position;
+        kidAnim = kid.GetComponentInChildren<Animator>();
+        K = kidAnim != null ? kid.position + Vector3.up * 0.6f : kid.position;   // 模型的根在腳底，K 一樣取身體中間
         Transform body = level.Car != null ? level.Car.VehicleTransform : null;
         C = body != null ? body.position : K + Vector3.forward * 2f;
         d = C - K; d.y = 0f;
@@ -122,6 +124,14 @@ public class KidCounter : MonoBehaviour
         kidScale0 = kid.localScale;
         halfH = kidScale0.y;   // Unity 膠囊高 2，縮放 y 就是半高
         feet = kid.position - Vector3.up * halfH;
+        if (kidAnim != null)
+        {
+            feet = kid.position;
+            kidRot0 = Quaternion.LookRotation(d, Vector3.up);   // 面向車子
+            kidAnim.speed = 0f;                                  // 世界時間幾乎停住，動畫改成每幀手動對時間
+            kidAnim.Play("Punch", 0, 0f);
+            kidAnim.Update(0f);
+        }
     }
 
     void BuildUi()
@@ -210,14 +220,20 @@ public class KidCounter : MonoBehaviour
 
     // 打擊幀時小孩變成全黑剪影（白色世界裡最搶眼），其他時候換回原本的材質
     readonly List<Renderer> kidRends = new List<Renderer>();
-    readonly List<Material> kidMats = new List<Material>();
+    readonly List<Material[]> kidMats = new List<Material[]>();
     void KidSilhouette(bool on)
     {
         if (kid == null) return;
         if (kidRends.Count == 0)
-            foreach (var rr in kid.GetComponentsInChildren<Renderer>()) { kidRends.Add(rr); kidMats.Add(rr.sharedMaterial); }
+            foreach (var rr in kid.GetComponentsInChildren<Renderer>()) { kidRends.Add(rr); kidMats.Add(rr.sharedMaterials); }
         for (int i = 0; i < kidRends.Count; i++)
-            if (kidRends[i] != null) kidRends[i].sharedMaterial = on ? BlackMat() : kidMats[i];
+        {
+            if (kidRends[i] == null) continue;
+            if (!on) { kidRends[i].sharedMaterials = kidMats[i]; continue; }
+            var black = new Material[kidMats[i].Length];   // 模型有很多材質（衣服、皮膚、書包），每一個都換成黑的
+            for (int m = 0; m < black.Length; m++) black[m] = BlackMat();
+            kidRends[i].sharedMaterials = black;
+        }
     }
 
     // 打擊幀：0 = 關、1 = 白底黑線、2 = 全黑、3 = 紅
@@ -299,9 +315,43 @@ public class KidCounter : MonoBehaviour
     // 蓄力：慢慢後仰＋軀幹往後轉＋微微蹲低（壓扁）
     // 出拳：0.12 秒內往前撲、轉回來甩過頭、身體拉長、往前踏一步（最後幾格最快，打擊感）
     // 打完：停在出拳姿勢一下，再慢慢站回來
+    // Kid_Punch（Blender，30 fps，共 75 格）：0~25 站著、25~41 蓄力、41~44 出拳、44~58 停住、58~75 站回來
+    const float ClipFrames = 75f;
+    static float PunchFrame(float t)
+    {
+        if (t < WindStart) return Mathf.Lerp(0f, 25f, t / WindStart);
+        if (t < WindEnd) return Mathf.Lerp(25f, 41f, (t - WindStart) / (WindEnd - WindStart));
+        if (t < PunchAt) return Mathf.Lerp(41f, 44f, (t - WindEnd) / (PunchAt - WindEnd));   // 拳頭剛好在打擊幀伸到底
+        if (t < RecoverStart) return Mathf.Lerp(44f, 58f, (t - PunchAt) / (RecoverStart - PunchAt));
+        if (t < RecoverEnd) return Mathf.Lerp(58f, 75f, (t - RecoverStart) / (RecoverEnd - RecoverStart));
+        return 75f;
+    }
+
+    void KidPoseAnimated()
+    {
+        kidAnim.Play("Punch", 0, PunchFrame(t) / ClipFrames);
+        kidAnim.Update(0f);
+        // 動畫裡腳已經跨出弓箭步，根物件只再往前送一點點（太多後腳會滑）
+        float lunge;
+        if (t < WindStart) lunge = 0f;
+        else if (t < WindEnd) lunge = -0.03f * Smooth((t - WindStart) / (WindEnd - WindStart));
+        else if (t < PunchAt) { float k = Mathf.Clamp01((t - WindEnd) / (PunchAt - WindEnd)); lunge = Mathf.Lerp(-0.03f, 0.1f, k * k * k); }
+        else if (t < RecoverStart) lunge = 0.1f;
+        else lunge = Mathf.Lerp(0.1f, 0.06f, Smooth((t - RecoverStart) / (RecoverEnd - RecoverStart)));
+        Vector3 p = feet + d * lunge;
+        kid.SetPositionAndRotation(p, kidRot0);
+        if (kidRb != null) { kidRb.position = p; kidRb.rotation = kidRot0; }
+        if (!punched)
+        {
+            var fist = kidAnim.GetBoneTransform(HumanBodyBones.RightHand);
+            contact = fist != null ? fist.position + d * 0.08f : p + d * 0.4f + Vector3.up * 0.75f;
+        }
+    }
+
     void KidPose()
     {
         if (kid == null) return;
+        if (kidAnim != null) { KidPoseAnimated(); return; }
         float lean, twist, sy, lunge;
         if (t < WindStart) { lean = 0f; twist = 0f; sy = 1f; lunge = 0f; }
         else if (t < WindEnd)

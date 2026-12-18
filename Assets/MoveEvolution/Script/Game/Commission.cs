@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 // 委託資料：委託人是誰、身體條件、載什麼、要去哪、路上會遇到什麼。
@@ -184,8 +184,8 @@ public static class CommissionBook
                               new StatReq(StatId.Capacity, 3, 20), new StatReq(StatId.Speed, 3, 10) },
             passengers =
             {
-                new PassengerSpec { name = "林阿嬤", comfortG = 0.30f, ejectG = 1.2f, color = new Color(0.85f, 0.55f, 0.65f), height = 0.9f },
-                new PassengerSpec { name = "孫子", comfortG = 0.45f, ejectG = 1.4f, color = new Color(0.40f, 0.65f, 0.95f), height = 0.7f },
+                new PassengerSpec { name = "林阿嬤", comfortG = 0.60f, ejectG = 2.4f, color = new Color(0.85f, 0.55f, 0.65f), height = 0.9f },
+                new PassengerSpec { name = "孫子", comfortG = 0.90f, ejectG = 2.8f, color = new Color(0.40f, 0.65f, 0.95f), height = 0.7f },
             },
             cargo =
             {
@@ -212,7 +212,7 @@ public static class CommissionBook
             targets = new[] { new StatReq(StatId.Speed, 6, 40), new StatReq(StatId.Agility, 5, 40), new StatReq(StatId.Stability, 3, 20) },
             passengers =
             {
-                new PassengerSpec { name = "阿傑", comfortG = 0.70f, ejectG = 2.0f, color = new Color(0.2f, 0.7f, 0.4f), height = 1f },
+                new PassengerSpec { name = "阿傑", comfortG = 1.40f, ejectG = 4.0f, color = new Color(0.2f, 0.7f, 0.4f), height = 1f },
             },
             cargo =
             {
@@ -240,8 +240,8 @@ public static class CommissionBook
                               new StatReq(StatId.Capacity, 4, 20), new StatReq(StatId.Speed, 3, 15) },
             passengers =
             {
-                new PassengerSpec { name = "陳先生", comfortG = 0.50f, ejectG = 1.6f, color = new Color(0.35f, 0.45f, 0.6f), height = 1f },
-                new PassengerSpec { name = "兒子", comfortG = 0.35f, ejectG = 1.2f, color = new Color(0.95f, 0.75f, 0.3f), height = 0.65f },
+                new PassengerSpec { name = "陳先生", comfortG = 1.00f, ejectG = 3.2f, color = new Color(0.35f, 0.45f, 0.6f), height = 1f },
+                new PassengerSpec { name = "兒子", comfortG = 0.70f, ejectG = 2.4f, color = new Color(0.95f, 0.75f, 0.3f), height = 0.65f },
             },
             cargo =
             {
@@ -269,8 +269,8 @@ public static class CommissionBook
                               new StatReq(StatId.Speed, 4, 25), new StatReq(StatId.Comfort, 4, 20) },
             passengers =
             {
-                new PassengerSpec { name = "阿哲", comfortG = 0.60f, ejectG = 1.8f, color = new Color(0.3f, 0.75f, 0.5f), height = 1f },
-                new PassengerSpec { name = "朋友", comfortG = 0.60f, ejectG = 1.8f, color = new Color(0.8f, 0.4f, 0.3f), height = 1f },
+                new PassengerSpec { name = "阿哲", comfortG = 1.20f, ejectG = 3.6f, color = new Color(0.3f, 0.75f, 0.5f), height = 1f },
+                new PassengerSpec { name = "朋友", comfortG = 1.20f, ejectG = 3.6f, color = new Color(0.8f, 0.4f, 0.3f), height = 1f },
             },
             cargo =
             {
@@ -300,7 +300,7 @@ public static class CommissionBook
                               new StatReq(StatId.Speed, 4, 20), new StatReq(StatId.Comfort, 3, 10) },
             passengers =
             {
-                new PassengerSpec { name = "阿明", comfortG = 0.70f, ejectG = 2.0f, color = new Color(0.3f, 0.3f, 0.6f), height = 1f },
+                new PassengerSpec { name = "阿明", comfortG = 1.40f, ejectG = 4.0f, color = new Color(0.3f, 0.3f, 0.6f), height = 1f },
             },
             cargo =
             {

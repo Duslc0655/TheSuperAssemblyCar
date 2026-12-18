@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UI;
@@ -136,6 +136,8 @@ public class CityTestDrive : MonoBehaviour
         ai.enabled = false;
         ai.speedLimitKmh = 35f;
         ai.junctionPatience = 6f;   // 玩家的車不要在路口等太久
+        // 沙盒（沒接委託）：座位上坐一個路人甲當駕駛，只有整台車報銷才會飛出去
+        if (TestDriveSession.CurrentCommission == null) SandboxDriver.Attach(car, cityCellSize);
     }
 
     void Respawn()

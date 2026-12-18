@@ -229,12 +229,20 @@ public class KidHazard : Hazard
     public static int ForceCounter = -1;
     float timer;
     Vector3 from, stopAt, to;
+    Vector3 roadDir;              // 車道前進方向（車子從這個方向的後面開過來）
+    Animator kidAnim;             // 小學生模型的動畫（跑、嚇到、走、出拳都是 Blender 做好的）
+    PassengerAvatar kidAvatar;    // 被撞飛時用它變 ragdoll
+    /// <summary>小學生模型放大倍數（模型原本 1.21 m → 約 1.27 m）。</summary>
+    public const float KidScale = 1.05f;
+    const float KidHeight = 1.21f * KidScale;
+    const float RunSpeed = 3.2f, WalkSpeed = 1.5f;   // 走路動畫的步幅配 1.5 m/s，太快腳會滑
 
     protected override void Build()
     {
         sKid = (sStart + sEnd) * 0.5f;
         Vector3 lane = level.PointAt(sKid);
         Vector3 d = level.DirAt(sKid);
+        roadDir = d;
         Vector3 rt = Vector3.Cross(Vector3.up, d);
         float y = LevelFx.GroundY(lane, lane.y);
         Vector3 c; float hw = level.net.HalfWidthNear(lane, out c);
@@ -278,37 +286,76 @@ public class KidHazard : Hazard
         Vector3 target = phase == 1 ? stopAt : to;
         if (phase == 2)
         {
-            if (timer > 2.2f) { phase = 3; timer = 0f; }
+            Face(-roadDir);   // 嚇到：轉向開過來的車
+            if (timer > 2.2f) { phase = 3; timer = 0f; if (kidAnim) kidAnim.CrossFadeInFixedTime("Walk", 0.3f); }
             return;
         }
-        float speed = phase == 1 ? 3.2f : 2f;
+        float speed = phase == 1 ? RunSpeed : WalkSpeed;
         Vector3 goal = new Vector3(target.x, p.y, target.z);
         Vector3 next = Vector3.MoveTowards(p, goal, speed * Time.fixedDeltaTime);
         kidRb.MovePosition(next);
+        Face(goal - p);
         if ((next - goal).sqrMagnitude < 0.01f)
         {
-            if (phase == 1) { phase = 2; timer = 0f; }
+            if (phase == 1) { phase = 2; timer = 0f; if (kidAnim) kidAnim.CrossFadeInFixedTime("Scared", 0.12f); }
             else if (phase == 3) { Destroy(kid); kid = null; kidRb = null; }
         }
     }
 
+    void Face(Vector3 dir)
+    {
+        dir.y = 0f;
+        if (kidRb == null || dir.sqrMagnitude < 1e-4f) return;
+        kidRb.MoveRotation(Quaternion.RotateTowards(kidRb.rotation, Quaternion.LookRotation(dir.normalized, Vector3.up), 600f * Time.fixedDeltaTime));
+    }
+
     void Spawn()
     {
-        kid = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-        kid.name = "Kid";
+        // 根物件在腳底：碰撞膠囊＋kinematic 剛體（給 KidHit 判斷被車撞），底下掛小學生模型
+        kid = new GameObject("Kid");
         kid.transform.SetParent(transform, true);
-        kid.transform.position = from + Vector3.up * 0.6f;
-        kid.transform.localScale = new Vector3(0.45f, 0.6f, 0.45f);
-        kid.GetComponent<Renderer>().sharedMaterial = LevelFx.Lit(new Color(1f, 0.85f, 0.2f));
+        Vector3 run = stopAt - from; run.y = 0f;
+        kid.transform.SetPositionAndRotation(from, Quaternion.LookRotation(run.sqrMagnitude > 0.01f ? run.normalized : roadDir, Vector3.up));
+        var cc = kid.AddComponent<CapsuleCollider>();
+        cc.center = new Vector3(0f, KidHeight * 0.5f, 0f); cc.height = KidHeight; cc.radius = 0.22f;
         kidRb = kid.AddComponent<Rigidbody>();
         kidRb.isKinematic = true;
         kidRb.interpolation = RigidbodyInterpolation.Interpolate;
         var hit = kid.AddComponent<KidHit>();
         hit.level = level;
         hit.hazard = this;
-        // 書包
-        LevelFx.Prim(PrimitiveType.Cube, kid.transform, kid.transform.position + Vector3.up * 0.1f - right * 0.2f,
-                     new Vector3(0.3f, 0.35f, 0.2f), new Color(0.9f, 0.2f, 0.2f));
+
+        var prefab = Resources.Load<GameObject>("Characters/Schoolkid");
+        if (prefab != null)
+        {
+            // 先在關掉的物件底下生、縮放好再放出來：ragdoll 關節是啟用那一刻建的，大小才會對
+            var holder = new GameObject("KidHolder");
+            holder.SetActive(false);
+            var av = Instantiate(prefab, holder.transform);
+            av.name = "Schoolkid";
+            av.transform.localPosition = Vector3.zero;
+            av.transform.localRotation = Quaternion.identity;
+            av.transform.localScale = Vector3.one * KidScale;
+            av.transform.SetParent(kid.transform, false);
+            Destroy(holder);
+            kidAvatar = av.GetComponent<PassengerAvatar>();
+            kidAnim = av.GetComponent<Animator>();
+            if (kidAnim != null)
+            {
+                kidAnim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                kidAnim.Play("Run", 0, 0f);
+            }
+        }
+        else
+        {
+            // 沒有模型時的備案：黃色膠囊
+            var cap = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+            Destroy(cap.GetComponent<Collider>());
+            cap.transform.SetParent(kid.transform, false);
+            cap.transform.localPosition = Vector3.up * KidHeight * 0.5f;
+            cap.transform.localScale = new Vector3(0.45f, KidHeight * 0.5f, 0.45f);
+            cap.GetComponent<Renderer>().sharedMaterial = LevelFx.Lit(new Color(1f, 0.85f, 0.2f));
+        }
     }
 
     /// <summary>
@@ -338,6 +385,15 @@ public class KidHazard : Hazard
         var body = level.Car != null ? level.Car.MainBody : null;
         Vector3 v = body != null ? body.linearVelocity : Vector3.zero;
         float sp = v.magnitude;
+        if (kidAvatar != null)
+        {
+            // 小學生模型：整個人變 ragdoll 飛出去（根物件的碰撞膠囊關掉）
+            var cc = kid.GetComponent<Collider>(); if (cc) cc.enabled = false;
+            kidRb.detectCollisions = false;
+            kidAvatar.Ragdoll(v * 1.25f + Vector3.up * (2.5f + sp * 0.35f), Random.insideUnitSphere * (4f + sp * 0.6f));
+            kidAvatar.transform.SetParent(transform, true);   // 掛回關卡物件底下，關卡清掉時一起清
+            return;
+        }
         kidRb.isKinematic = false;
         kidRb.useGravity = true;
         kidRb.mass = 25f;

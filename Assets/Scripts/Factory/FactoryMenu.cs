@@ -418,7 +418,7 @@ public class FactoryMenu : MonoBehaviour
             float cx = 22f + (n++) * hw + hw * 0.5f;
             IconKit.Add(summary, UiIcon.FaceHappy, Darker(p.color), new Vector2(0f, 1f), new Vector2(cx, -346f), 64f);
             Txt(p.name, 20, FontStyle.Bold, ink, cx - hw * 0.5f, -384f, hw, 26f, TextAnchor.MiddleCenter);
-            string t = p.comfortG < 0.4f ? "怕晃" : p.comfortG >= 0.65f ? "耐震" : "";
+            string t = p.comfortG < 0.8f ? "怕晃" : p.comfortG >= 1.3f ? "耐震" : "";
             if (t.Length > 0) Txt(t, 18, FontStyle.Bold, tag, cx - hw * 0.5f, -410f, hw, 24f, TextAnchor.MiddleCenter);
         }
         foreach (var g in c.cargo)

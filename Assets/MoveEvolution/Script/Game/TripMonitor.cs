@@ -159,6 +159,15 @@ public class TripMonitor : MonoBehaviour
             loads.Add(l);
         }
         if (car.IsTwoWheel) SetupBikeHands(seatOwner);
+        else
+        {
+            // 汽車：坐最前面的（委託人本人）轉方向盤；其他人是被載的，手放大腿上
+            for (int i = 1; i < riders.Count; i++)
+            {
+                var pa = riders[i].visual != null ? riders[i].visual.GetComponent<PassengerAvatar>() : null;
+                if (pa != null) pa.SetLapHands();
+            }
+        }
     }
 
     // 機車：駕駛的手抓龍頭兩端的握把（照 Piece_Handlebar 網格最長的那一軸），後座的手扶駕駛的腰

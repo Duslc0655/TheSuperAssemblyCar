@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -250,8 +250,9 @@ public class AssemblyHud : MonoBehaviour
         // 基礎款（取代車廠內試駕）：每張委託一台「剛好符合必須條件」的提示車，自由組裝沒有
         // 存檔（取代基礎款）：每張委託、自由組裝各自有 3 格
         basicBtn = UiKit.Button(parent, "Saves", "存檔・工具", 22, new Color(0.25f, 0.25f, 0.28f, 0.95f));
-        UiKit.Anchor((RectTransform)basicBtn.transform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(184f, -22f), new Vector2(150f, 58f));
+        UiKit.Anchor((RectTransform)basicBtn.transform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(184f, -22f), new Vector2(176f, 58f));
         basicBtn.onClick.AddListener(OpenSaves);
+        UiPics.AddToButton(basicBtn, UiPics.Save, 30f);
         PadGlyph.Badges(basicBtn, PadBtn.View, "T", 34f);
         Hover(basicBtn.gameObject, "存檔・工具：把現在的車存起來或讀回之前存的車（每張委託、自由組裝各 3 格），還有上一步、下一步、重置車庫。");
         pointsText = UiKit.Label(parent, "Points", "", 24, FontStyle.Bold, new Color(1f, 0.85f, 0.45f), TextAnchor.MiddleLeft);
@@ -416,6 +417,8 @@ public class AssemblyHud : MonoBehaviour
         var nl = UiKit.Label(cr, "NeedLabel", "需求", 18, FontStyle.Bold, gray, TextAnchor.MiddleLeft);
         UiKit.Anchor(nl.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(18f, -338f), new Vector2(200f, 24f));
         needLabel = nl.rectTransform;
+        needLabel.anchoredPosition = new Vector2(46f, -338f);   // 左邊留給清單圖示
+        UiPics.Add(nl.rectTransform, UiPics.OrderList, gray, new Vector2(0f, 0.5f), new Vector2(-15f, 0f), 26f);
         cardList = UiKit.Label(cr, "List", "", 21, FontStyle.Normal, ink, TextAnchor.UpperLeft);
         cardList.supportRichText = true;
         cardList.lineSpacing = 1.25f;
@@ -434,7 +437,7 @@ public class AssemblyHud : MonoBehaviour
     {
         cardHeader.SetActive(!cardFolded);
         foldText.text = cardFolded ? "展開 ▼" : "收起 ▲";
-        needLabel.anchoredPosition = new Vector2(18f, cardFolded ? -16f : -338f);
+        needLabel.anchoredPosition = new Vector2(46f, cardFolded ? -16f : -338f);
         cardList.rectTransform.anchoredPosition = new Vector2(18f, cardFolded ? -46f : -366f);
         FitCard();
     }
@@ -2175,7 +2178,8 @@ public class AssemblyHud : MonoBehaviour
         cardSub.text = c.identity + "\n" + VehicleClasses.Name(c.vehicleClass) + "　→ " + c.destinationName;
         cardQuote.text = "「" + c.quote + "」";
 
-        var art = Resources.Load<Sprite>("Portraits/c" + c.id);
+        var art = UiPics.Portrait(c.client);
+        if (art == null) art = Resources.Load<Sprite>("Portraits/c" + c.id);
         if (art != null) { portrait.sprite = art; portrait.color = Color.white; }
         else
         {
@@ -2188,7 +2192,9 @@ public class AssemblyHud : MonoBehaviour
         {
             var k = c.hazards[i].kind;
             float cx = i * hw + hw * 0.5f;
-            IconKit.Add(weatherRow, IconKit.ForHazard(k), IconKit.HazardColor(k), new Vector2(0f, 1f), new Vector2(cx, -26f), 50f);
+            var hp = UiPics.Hazard(k);
+            if (hp != null) UiPics.Add(weatherRow, hp, Color.Lerp(IconKit.HazardColor(k), Color.black, 0.35f), new Vector2(0f, 1f), new Vector2(cx, -26f), 64f);
+            else IconKit.Add(weatherRow, IconKit.ForHazard(k), IconKit.HazardColor(k), new Vector2(0f, 1f), new Vector2(cx, -26f), 50f);
             var t = UiKit.Label(weatherRow, "T", ShortHazard(k), 18, FontStyle.Bold, new Color(0.25f, 0.25f, 0.25f));
             UiKit.Anchor(t.rectTransform, new Vector2(0f, 1f), new Vector2(0.5f, 1f), new Vector2(cx, -54f), new Vector2(hw, 22f));
         }

@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.InputSystem;
@@ -38,6 +38,7 @@ public class FactoryMenu : MonoBehaviour
     SizeLimitFrame sizeFrame;
     Button ordersBtn, assemblyBtn, driveBtn, departBtn;
     Button[] tileBtns;
+    Image[] tilePortraits, tileLocks;
     GameObject gridView, detailView;
     Text detailTitle, detailBody;
     RectTransform summary;
@@ -149,7 +150,12 @@ public class FactoryMenu : MonoBehaviour
         menuRect = pr;
 
         var title = UiKit.Label(pr, "Title", "車廠", 56, FontStyle.Bold, Color.white);
-        UiKit.Anchor(title.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, -30), new Vector2(300, 80));
+        UiKit.Anchor(title.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(38, -30), new Vector2(300, 80));
+        // 標題左邊的車子圖示（跟標題一樣加深色描邊）
+        var carIc = UiPics.Add(pr, UiPics.CarOutline, Color.white, new Vector2(0.5f, 1f), new Vector2(-72f, -70f), 76f);
+        var carOl = carIc.gameObject.AddComponent<Outline>();
+        carOl.effectColor = new Color(UiKit.Ink.r, UiKit.Ink.g, UiKit.Ink.b, 0.9f);
+        carOl.effectDistance = new Vector2(2.5f, -2.5f);
         var sub = UiKit.Label(pr, "Subtitle", "Super Assembly Car", 24, FontStyle.Normal, new Color(1f, 1f, 1f, 0.6f));
         UiKit.Anchor(sub.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, -105), new Vector2(300, 36));
 
@@ -158,6 +164,8 @@ public class FactoryMenu : MonoBehaviour
         // 自由組裝：不接委託，沒有尺寸紅框、主體上限（沒有關卡限制）
         assemblyBtn = MenuButton(pr, "自由組裝", -290f);
         assemblyBtn.onClick.AddListener(FreeAssembly);
+        UiPics.AddToButton(ordersBtn, UiPics.Clipboard, 46f);
+        UiPics.AddToButton(assemblyBtn, UiPics.Wrench, 44f);
         float y0 = showAssemblyButton ? -420f : -310f;   // 組裝鍵隱藏時，下面的按鈕往上補
 
         // 出發實測：選好駕駛模式，把組好的車開到城市
@@ -259,19 +267,44 @@ public class FactoryMenu : MonoBehaviour
         gridInfo = UiKit.Label(gridView.transform, "Info", "", 22, FontStyle.Normal, new Color(0.35f, 0.35f, 0.35f));
         UiKit.Anchor(gridInfo.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -84f), new Vector2(800f, 30f));
 
+        // 一位委託人一張卡：上面證件照、下面名字＋星數（或車型）；還沒開放的照片變灰、蓋一個鎖頭
+        // 一排 3 張，最後一排不滿就置中
         const int cols = 3;
-        const float w = 230f, h = 150f, gap = 20f;
-        float left = -(cols * w + (cols - 1) * gap) * 0.5f;
+        const float w = 230f, h = 248f, gap = 16f;
         var list = CommissionBook.All;
         tileBtns = new Button[list.Count];
+        tilePortraits = new Image[list.Count];
+        tileLocks = new Image[list.Count];
         for (int i = 0; i < list.Count; i++)
         {
             int r = i / cols, c = i % cols;
-            var b = UiKit.Button(gridView.transform, "Npc" + i, "", 30, itemColor);
-            UiKit.Anchor((RectTransform)b.transform, new Vector2(0.5f, 1f), new Vector2(0f, 1f),
-                new Vector2(left + c * (w + gap), -130f - r * (h + gap)), new Vector2(w, h));
-            b.GetComponentInChildren<Text>().supportRichText = true;
+            int inRow = Mathf.Min(cols, list.Count - r * cols);
+            float left = -(inRow * w + (inRow - 1) * gap) * 0.5f;
+            var b = UiKit.Button(gridView.transform, "Npc" + i, "", 26, itemColor);
+            var br = (RectTransform)b.transform;
+            UiKit.Anchor(br, new Vector2(0.5f, 1f), new Vector2(0f, 1f),
+                new Vector2(left + c * (w + gap), -120f - r * (h + gap)), new Vector2(w, h));
+            var lb = b.GetComponentInChildren<Text>();
+            lb.supportRichText = true;
+            lb.rectTransform.anchorMin = Vector2.zero;
+            lb.rectTransform.anchorMax = new Vector2(1f, 0f);
+            lb.rectTransform.offsetMin = new Vector2(4f, 8f);
+            lb.rectTransform.offsetMax = new Vector2(-4f, 70f);
             var cm = list[i];
+            var frame = UiKit.Panel(br, "PortraitFrame", Color.white);
+            UiKit.Anchor(frame.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -12f), new Vector2(126f, 162f));
+            frame.raycastTarget = false;
+            var pic = UiKit.Panel(frame.rectTransform, "Portrait", Color.white);
+            pic.rectTransform.anchorMin = Vector2.zero; pic.rectTransform.anchorMax = Vector2.one;
+            pic.rectTransform.offsetMin = new Vector2(4f, 4f); pic.rectTransform.offsetMax = new Vector2(-4f, -4f);
+            pic.raycastTarget = false;
+            pic.preserveAspect = true;
+            pic.sprite = UiPics.Portrait(cm.client);
+            if (pic.sprite == null) pic.sprite = IconKit.Get(UiIcon.FaceHappy);   // 還沒有證件照的委託人
+            tilePortraits[i] = pic;
+            var lk = UiPics.Add(frame.rectTransform, UiPics.Lock, Color.white, new Vector2(0.5f, 0.5f), Vector2.zero, 70f);
+            var lks = lk.gameObject.AddComponent<Shadow>(); lks.effectColor = new Color(0f, 0f, 0f, 0.7f); lks.effectDistance = new Vector2(3f, -3f);
+            tileLocks[i] = lk;
             b.onClick.AddListener(() => ShowDetail(cm));
             tileBtns[i] = b;
         }
@@ -301,7 +334,13 @@ public class FactoryMenu : MonoBehaviour
             string sub = !ok ? "口碑 " + c.requiredReputation + " 解鎖"
                        : stars > 0 ? new string('★', stars) + new string('☆', 3 - stars)
                        : VehicleClasses.Name(c.vehicleClass);
-            tileBtns[i].GetComponentInChildren<Text>().text = "<size=32>" + c.client + "</size>\n<size=22>" + sub + "</size>";
+            tileBtns[i].GetComponentInChildren<Text>().text = "<size=28>" + c.client + "</size>\n<size=20>" + sub + "</size>";
+            if (tilePortraits != null)
+            {
+                bool hasArt = UiPics.Portrait(c.client) != null;
+                tilePortraits[i].color = ok ? (hasArt ? Color.white : new Color(0.8f, 0.8f, 0.82f)) : new Color(0.45f, 0.45f, 0.48f, 1f);
+                tileLocks[i].gameObject.SetActive(!ok);
+            }
             bool current = TestDriveSession.CommissionId == c.id;
             UiKit.SetButtonColor(tileBtns[i], current ? activeColor : ok ? itemColor : new Color(0.5f, 0.5f, 0.52f, 1f));
         }
@@ -337,6 +376,7 @@ public class FactoryMenu : MonoBehaviour
         var back = UiKit.Button(detailView.transform, "Back", "返回", 30, new Color(0.45f, 0.45f, 0.47f, 1f));
         UiKit.Anchor((RectTransform)back.transform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(30f, 26f), new Vector2(200f, 76f));
         back.onClick.AddListener(ShowGrid);
+        UiPics.AddToButton(back, UiPics.Back, 40f);
 
         var more = UiKit.Button(detailView.transform, "More", "詳細", 26, new Color(0.55f, 0.55f, 0.58f, 1f));
         UiKit.Anchor((RectTransform)more.transform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(250f, 26f), new Vector2(160f, 76f));
@@ -352,6 +392,7 @@ public class FactoryMenu : MonoBehaviour
         startBtn = UiKit.Button(detailView.transform, "Start", "開始組裝", 32, new Color(0.13f, 0.45f, 0.26f, 1f));
         UiKit.Anchor((RectTransform)startBtn.transform, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-30f, 26f), new Vector2(360f, 76f));
         startBtn.onClick.AddListener(StartAssembly);
+        UiPics.AddToButton(startBtn, UiPics.Wrench, 40f);
     }
 
     void ShowGrid()
@@ -402,13 +443,16 @@ public class FactoryMenu : MonoBehaviour
         {
             var k = c.hazards[i].kind;
             float cx = 22f + i * hw + hw * 0.5f;
-            IconKit.Add(summary, IconKit.ForHazard(k), IconKit.HazardColor(k), new Vector2(0f, 1f), new Vector2(cx, -196f), 72f);
+            var hp = UiPics.Hazard(k);
+            if (hp != null) UiPics.Add(summary, hp, Color.Lerp(IconKit.HazardColor(k), Color.black, 0.35f), new Vector2(0f, 1f), new Vector2(cx, -196f), 92f);   // 組員的圖線條比較細，顏色壓深一點
+            else IconKit.Add(summary, IconKit.ForHazard(k), IconKit.HazardColor(k), new Vector2(0f, 1f), new Vector2(cx, -196f), 72f);
             Txt(ShortHazard(k), 20, FontStyle.Bold, ink, cx - hw * 0.5f, -238f, hw, 26f, TextAnchor.MiddleCenter);
             if (i < c.hazards.Count - 1)
                 Txt("›", 40, FontStyle.Bold, gray, cx + hw * 0.5f - 14f, -172f, 28f, 48f, TextAnchor.MiddleCenter);
         }
         float destX = 22f + c.hazards.Count * hw + 10f;
-        Txt("終點\n" + c.destinationName, 20, FontStyle.Bold, new Color(0.15f, 0.5f, 0.3f), destX, -170f, 798f - destX, 60f, TextAnchor.MiddleLeft);
+        UiPics.Add(summary, UiPics.Pin, Color.white, new Vector2(0f, 1f), new Vector2(destX + 26f, -196f), 64f);
+        Txt(c.destinationName, 20, FontStyle.Bold, new Color(0.15f, 0.5f, 0.3f), destX + 60f, -170f, 798f - destX - 60f, 60f, TextAnchor.MiddleLeft);
 
         // 這趟要載
         Txt("這趟要載", 20, FontStyle.Bold, gray, 22f, -284f, 300f, 26f, TextAnchor.MiddleLeft);
@@ -419,19 +463,22 @@ public class FactoryMenu : MonoBehaviour
             IconKit.Add(summary, UiIcon.FaceHappy, Darker(p.color), new Vector2(0f, 1f), new Vector2(cx, -346f), 64f);
             Txt(p.name, 20, FontStyle.Bold, ink, cx - hw * 0.5f, -384f, hw, 26f, TextAnchor.MiddleCenter);
             string t = p.comfortG < 0.8f ? "怕晃" : p.comfortG >= 1.3f ? "耐震" : "";
-            if (t.Length > 0) Txt(t, 18, FontStyle.Bold, tag, cx - hw * 0.5f, -410f, hw, 24f, TextAnchor.MiddleCenter);
+            if (t.Length > 0) WarnTag(t, tag, cx, hw);
         }
         foreach (var g in c.cargo)
         {
             float cx = 22f + (n++) * hw + hw * 0.5f;
-            IconKit.Add(summary, UiIcon.Cargo, Darker(g.color), new Vector2(0f, 1f), new Vector2(cx, -346f), 64f);
+            var cp = UiPics.Cargo(g.name);
+            if (cp.Length == 0) IconKit.Add(summary, UiIcon.Cargo, Darker(g.color), new Vector2(0f, 1f), new Vector2(cx, -346f), 64f);
+            else for (int j = 0; j < cp.Length; j++)
+                UiPics.Add(summary, cp[j], Color.Lerp(g.color, Color.black, 0.6f), new Vector2(0f, 1f), new Vector2(cx + (j - (cp.Length - 1) * 0.5f) * 58f, -346f), cp.Length > 1 ? 56f : 64f);
             Txt(g.name, 20, FontStyle.Bold, ink, cx - hw * 0.5f, -384f, hw, 26f, TextAnchor.MiddleCenter);
             var tags = new List<string>();
             if (g.fragileG < 0.7f) tags.Add("易碎");
             if (g.fearsWater) tags.Add("怕水");
             if (g.size.y >= 1f) tags.Add("吃風");
             if (g.mass >= 1.5f) tags.Add("很重");
-            if (tags.Count > 0) Txt(string.Join("·", tags), 18, FontStyle.Bold, tag, cx - hw * 0.5f, -410f, hw, 24f, TextAnchor.MiddleCenter);
+            if (tags.Count > 0) WarnTag(string.Join("·", tags), tag, cx, hw);
         }
 
         // 規格
@@ -439,8 +486,12 @@ public class FactoryMenu : MonoBehaviour
         if (c.musts != null) foreach (var m in c.musts) musts.Add(OrderText.Name(m.stat) + " ≥ " + m.value.ToString("0.#"));
         var wants = new List<string>();
         if (c.targets != null) foreach (var t in c.targets) wants.Add(OrderText.Name(t.stat) + " " + t.value.ToString("0.#"));
-        Txt(VehicleClasses.Name(c.vehicleClass) + "　主體 ≤ " + c.maxBody + " 格" + (musts.Count > 0 ? "　必須：" + string.Join("、", musts) : ""),
-            20, FontStyle.Bold, ink, 22f, -456f, 776f, 28f, TextAnchor.MiddleLeft);
+        string vn = VehicleClasses.Name(c.vehicleClass);
+        var vp = UiPics.Vehicle(vn);
+        float sx = 22f;
+        if (vp != null) { UiPics.Add(summary, vp, ink, new Vector2(0f, 1f), new Vector2(46f, -470f), 48f); sx = 80f; vn = ""; }
+        Txt((vn.Length > 0 ? vn + "　" : "") + "主體 ≤ " + c.maxBody + " 格" + (musts.Count > 0 ? "　必須：" + string.Join("、", musts) : ""),
+            20, FontStyle.Bold, ink, sx, -456f, 798f - sx, 28f, TextAnchor.MiddleLeft);
         if (wants.Count > 0)
             Txt("希望：" + string.Join("、", wants), 18, FontStyle.Normal, gray, 22f, -488f, 776f, 26f, TextAnchor.MiddleLeft);
     }
@@ -450,6 +501,14 @@ public class FactoryMenu : MonoBehaviour
         var t = UiKit.Label(summary, "T", s, size, style, c, align);
         UiKit.Anchor(t.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x, y), new Vector2(w, h));
         return t;
+    }
+
+    /// <summary>怕晃／易碎·怕水 這類提醒：文字置中，左邊加一個警告圖示。</summary>
+    void WarnTag(string s, Color c, float cx, float hw)
+    {
+        var tt = Txt(s, 18, FontStyle.Bold, c, cx - hw * 0.5f, -410f, hw, 24f, TextAnchor.MiddleCenter);
+        float tw = Mathf.Min(tt.preferredWidth, hw - 30f);
+        UiPics.Add(summary, UiPics.Warning, c, new Vector2(0f, 1f), new Vector2(cx - tw * 0.5f - 14f, -422f), 22f);
     }
 
     static Color Darker(Color c) { return Color.Lerp(c, Color.black, 0.3f); }

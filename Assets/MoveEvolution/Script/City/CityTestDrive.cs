@@ -304,6 +304,7 @@ public class CityTestDrive : MonoBehaviour
         var back = UiKit.Button(pr, "BackBtn", "回車廠", 20, new Color(0.80f, 0.20f, 0.18f, 1f));   // 按鍵畫在角落（手把 Options／鍵盤 Esc）
         UiKit.Anchor((RectTransform)back.transform, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-10f, 12f), new Vector2(140f, 44f));
         back.onClick.AddListener(Back);
+        UiPics.AddToButton(back, UiPics.Back, 28f);
         PadGlyph.Badges(back, PadBtn.Start, "Esc", 32f);
         // 手把：左下那行按鍵說明換成圖示提示
         PadOnly.Add(help.gameObject, true);

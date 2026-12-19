@@ -11,6 +11,7 @@ public static class Diagnosis
     public struct Card
     {
         public UiIcon icon;
+        public string pic;   // 有填就用 UiPics 的圖（取代 icon）
         public Color color;
         public string title;
         public string detail;
@@ -68,13 +69,13 @@ public static class Diagnosis
             if (o.musts != null)
                 for (int i = 0; i < o.musts.Length; i++)
                     if (!spec.mustOk[i]) miss.Add(OrderText.Name(o.musts[i].stat) + " " + spec.stats[o.musts[i].stat].ToString("0.#") + "/" + o.musts[i].value.ToString("0.#"));
-            list.Add(new Card { icon = UiIcon.Car, color = Bad, title = "必須條件沒達到", detail = string.Join("、", miss) + "（算差評）", fix = "回車廠照「必須」換零件" });
+            list.Add(new Card { icon = UiIcon.Car, pic = UiPics.OrderList, color = Bad, title = "必須條件沒達到", detail = string.Join("、", miss) + "（算差評）", fix = "回車廠照「必須」換零件" });
         }
 
         if (lv.Success)
         {
             if (spec.matchPercent < 70f && list.Count < 3)
-                list.Add(new Card { icon = UiIcon.Car, color = Warn, title = "需求符合度 " + Mathf.RoundToInt(spec.matchPercent) + "%",
+                list.Add(new Card { icon = UiIcon.Car, pic = UiPics.OrderList, color = Warn, title = "需求符合度 " + Mathf.RoundToInt(spec.matchPercent) + "%",
                                     detail = "低於 70%，少一顆星", fix = "照委託的「希望」性能換零件" });
             if (lv.Elapsed > lv.TargetTime && list.Count < 3)
                 list.Add(new Card { icon = UiIcon.Clock, color = Warn, title = "超時",

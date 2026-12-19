@@ -22,7 +22,14 @@ public class LevelHud : MonoBehaviour
     GameObject resultPanel;
 
     // 乘客／貨物頭像
-    class Slot { public Image icon, badge; public Text value; public UiIcon shown; }
+    class Slot { public Image icon, badge; public Image[] pics; public Text value; public UiIcon shown; }
+
+    // 開場路線字卡：「委託人 →」＋定位針＋目的地
+    RectTransform routeRow;
+    CanvasGroup routeGroup;
+    Text routeFrom, routeTo;
+    Image routePin;
+    float routeTimer;
     readonly List<Slot> riderSlots = new List<Slot>();
     readonly List<Slot> loadSlots = new List<Slot>();
 
@@ -52,7 +59,7 @@ public class LevelHud : MonoBehaviour
         BuildInfo();
         BuildStatus();
         BuildMinimap();
-        Banner(lv.commission.client + "　→　" + lv.commission.destinationName, new Color(0.3f, 0.8f, 1f));
+        ShowRoute(lv.commission.client + "　→", lv.commission.destinationName, new Color(0.3f, 0.8f, 1f));
     }
 
     // ───────── 上方資訊 ─────────
@@ -74,6 +81,36 @@ public class LevelHud : MonoBehaviour
         UiKit.Stretch(banner.rectTransform);
         banner.gameObject.AddComponent<Outline>().effectColor = new Color(0f, 0f, 0f, 0.8f);
         hudParts.Add(bb.gameObject);
+
+        routeRow = UiKit.NewUI("Route", bb.rectTransform);
+        UiKit.Stretch(routeRow);
+        routeGroup = routeRow.gameObject.AddComponent<CanvasGroup>();
+        routeGroup.alpha = 0f;
+        routeGroup.blocksRaycasts = false;
+        routeFrom = UiKit.Label(routeRow, "From", "", 44, FontStyle.Bold, Color.white, TextAnchor.MiddleLeft);
+        routeFrom.gameObject.AddComponent<Outline>().effectColor = new Color(0f, 0f, 0f, 0.8f);
+        routeTo = UiKit.Label(routeRow, "To", "", 44, FontStyle.Bold, Color.white, TextAnchor.MiddleLeft);
+        routeTo.gameObject.AddComponent<Outline>().effectColor = new Color(0f, 0f, 0f, 0.8f);
+        routeFrom.horizontalOverflow = routeTo.horizontalOverflow = HorizontalWrapMode.Overflow;
+        routePin = UiPics.Add(routeRow, UiPics.Pin, Color.white, new Vector2(0.5f, 0.5f), Vector2.zero, 62f);
+    }
+
+    /// <summary>開場：「林阿嬤 →」📍「住宅區（東）阿嬤家」，整組置中，跟一般字卡一樣淡出。</summary>
+    void ShowRoute(string from, string to, Color c)
+    {
+        if (routeRow == null) return;
+        routeFrom.text = from; routeTo.text = to;
+        routeFrom.color = routeTo.color = c;
+        float wa = routeFrom.preferredWidth, wb = routeTo.preferredWidth;
+        const float pin = 62f, g1 = 14f, g2 = 6f;
+        float x0 = -(wa + g1 + pin + g2 + wb) * 0.5f;
+        UiKit.Anchor(routeFrom.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0f, 0.5f), new Vector2(x0, 0f), new Vector2(wa + 4f, 80f));
+        routePin.rectTransform.anchoredPosition = new Vector2(x0 + wa + g1 + pin * 0.5f, 4f);
+        UiKit.Anchor(routeTo.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0f, 0.5f), new Vector2(x0 + wa + g1 + pin + g2, 0f), new Vector2(wb + 4f, 80f));
+        banner.text = "";
+        bannerTimer = 0f;
+        routeTimer = 3.5f;
+        routeGroup.alpha = 1f;
     }
 
     public void Banner(string text, Color c)
@@ -82,6 +119,8 @@ public class LevelHud : MonoBehaviour
         banner.text = text;
         banner.color = c;
         bannerTimer = 3.5f;
+        routeTimer = 0f;
+        if (routeGroup != null) routeGroup.alpha = 0f;
     }
 
     // ───────── 左下：乘客與貨物頭像 ─────────
@@ -99,7 +138,7 @@ public class LevelHud : MonoBehaviour
 
         int k = 0;
         foreach (var r in m.riders) riderSlots.Add(AddSlot(pr, 10f + (k++) * itemW, itemW, UiIcon.FaceHappy, r.spec.name, r.seat == null));
-        foreach (var l in m.loads) loadSlots.Add(AddSlot(pr, 10f + (k++) * itemW, itemW, UiIcon.Cargo, l.spec.name, l.box == null));
+        foreach (var l in m.loads) loadSlots.Add(AddSlot(pr, 10f + (k++) * itemW, itemW, UiIcon.Cargo, l.spec.name, l.box == null, UiPics.Cargo(l.spec.name)));
 
         // G 力表：一條細條＋數字
         gText = UiKit.Label(pr, "GText", "", 20, FontStyle.Bold, Color.white, TextAnchor.MiddleLeft);
@@ -112,11 +151,20 @@ public class LevelHud : MonoBehaviour
         gBar.rectTransform.offsetMin = Vector2.zero; gBar.rectTransform.offsetMax = Vector2.zero;
     }
 
-    Slot AddSlot(RectTransform parent, float x, float w, UiIcon icon, string name, bool missing)
+    Slot AddSlot(RectTransform parent, float x, float w, UiIcon icon, string name, bool missing, string[] pics = null)
     {
         var s = new Slot { shown = icon };
         float cx = x + w * 0.5f;
         s.icon = IconKit.Add(parent, icon, IconKit.Level(100f), new Vector2(0f, 1f), new Vector2(cx, -52f), 68f);
+        if (pics != null && pics.Length > 0)
+        {
+            // 有組員的圖就用圖（例：雞蛋和青菜 → 雞蛋＋青菜兩個並排），顏色一樣照狀態變
+            s.icon.enabled = false;
+            s.pics = new Image[pics.Length];
+            float size = pics.Length > 1 ? 54f : 68f;
+            for (int j = 0; j < pics.Length; j++)
+                s.pics[j] = UiPics.Add(parent, pics[j], IconKit.Level(100f), new Vector2(0f, 1f), new Vector2(cx + (j - (pics.Length - 1) * 0.5f) * 50f, -52f), size);
+        }
         s.badge = IconKit.Add(parent, UiIcon.Rain, IconKit.RainColor, new Vector2(0f, 1f), new Vector2(cx + 34f, -22f), 32f);
         s.badge.gameObject.SetActive(false);
         var nm = UiKit.Label(parent, "Name", name, 18, FontStyle.Normal, missing ? new Color(1f, 0.5f, 0.4f) : new Color(1f, 1f, 1f, 0.85f));
@@ -184,6 +232,11 @@ public class LevelHud : MonoBehaviour
         if (level == null || level.Monitor == null) return;
         var m = level.Monitor;
 
+        if (routeTimer > 0f)
+        {
+            routeTimer -= Time.deltaTime;
+            routeGroup.alpha = Mathf.Clamp01(routeTimer / 0.6f);
+        }
         if (bannerTimer > 0f)
         {
             bannerTimer -= Time.deltaTime;
@@ -244,6 +297,7 @@ public class LevelHud : MonoBehaviour
     {
         if (s.shown != icon) { s.icon.sprite = IconKit.Get(icon); s.shown = icon; }
         s.icon.color = c;
+        if (s.pics != null) foreach (var p in s.pics) if (p != null) p.color = c;
     }
 
     // ───────── 失敗運鏡 ─────────
@@ -418,16 +472,19 @@ public class LevelHud : MonoBehaviour
             if (!PlayerProgress.IsUnlocked(d) && d.unlockCost <= PlayerProgress.Points) afford.Add(d.displayName);
         if (afford.Count > 0 && level.Success)   // 失敗頁不顯示「可以解鎖」
         {
-            var u = UiKit.Label(pr, "Unlock", "可以解鎖：" + string.Join("、", afford), 21, FontStyle.Bold, new Color(0.1f, 0.45f, 0.7f));
-            UiKit.Anchor(u.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 170f), new Vector2(1000f, 30f));
+            var uc = new Color(0.1f, 0.45f, 0.7f);
+            var u = UiKit.Label(pr, "Unlock", string.Join("、", afford), 21, FontStyle.Bold, uc);
+            UiKit.Anchor(u.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(18f, 170f), new Vector2(940f, 30f));
+            float uw = Mathf.Min(u.preferredWidth, 940f);
+            UiPics.Add(pr, UiPics.Unlock, uc, new Vector2(0.5f, 0f), new Vector2(18f - uw * 0.5f - 22f, 186f), 34f);
         }
 
         // 失敗：只有「回車庫調整」「再跑一次」（不能直接跳下一位委託人）
         bool fail = !level.Success && level.commission != null;
-        AddButton(pr, "回車庫調整", new Vector2(fail ? -175f : -350f, 36f), new Color(0.2f, 0.35f, 0.6f), ReturnToFactory);
-        AddButton(pr, "再跑一次", new Vector2(fail ? 175f : 0f, 36f), new Color(0.35f, 0.35f, 0.38f), () => TestDriveSession.GoToCity(TestDriveSession.Blueprint, TestDriveSession.NpcDrive));
+        AddButton(pr, "回車庫調整", new Vector2(fail ? -175f : -350f, 36f), new Color(0.2f, 0.35f, 0.6f), ReturnToFactory, UiPics.WrenchBig);
+        AddButton(pr, "再跑一次", new Vector2(fail ? 175f : 0f, 36f), new Color(0.35f, 0.35f, 0.38f), () => TestDriveSession.GoToCity(TestDriveSession.Blueprint, TestDriveSession.NpcDrive), UiPics.Retry);
         if (!fail)
-            AddButton(pr, "下一位委託人", new Vector2(350f, 36f), new Color(0.13f, 0.45f, 0.26f), () => TestDriveSession.BackToFactory(true));
+            AddButton(pr, "下一位委託人", new Vector2(350f, 36f), new Color(0.13f, 0.45f, 0.26f), () => TestDriveSession.BackToFactory(true), UiPics.Person);
     }
 
     /// <summary>回車廠：委託失敗後要先確認（消耗 1 或 0 個齒輪，用完就不再扣）；過關、自由試駕直接回去。</summary>
@@ -453,7 +510,8 @@ public class LevelHud : MonoBehaviour
         strip.rectTransform.pivot = new Vector2(0.5f, 1f);
         strip.rectTransform.offsetMin = new Vector2(0f, -8f); strip.rectTransform.offsetMax = Vector2.zero;
 
-        IconKit.Add(cr, c.icon, c.color, new Vector2(0.5f, 1f), new Vector2(0f, -76f), 96f);
+        if (!string.IsNullOrEmpty(c.pic) && UiPics.Get(c.pic) != null) UiPics.Add(cr, c.pic, c.color, new Vector2(0.5f, 1f), new Vector2(0f, -76f), 96f);
+        else IconKit.Add(cr, c.icon, c.color, new Vector2(0.5f, 1f), new Vector2(0f, -76f), 96f);
         var title = UiKit.Label(cr, "Title", c.title, 26, FontStyle.Bold, new Color(0.15f, 0.15f, 0.15f));
         UiKit.Anchor(title.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -134f), new Vector2(w - 24f, 40f));
         var detail = UiKit.Label(cr, "Detail", c.detail, 19, FontStyle.Normal, new Color(0.38f, 0.38f, 0.38f), TextAnchor.UpperCenter);
@@ -465,10 +523,11 @@ public class LevelHud : MonoBehaviour
         }
     }
 
-    void AddButton(RectTransform parent, string label, Vector2 pos, Color c, UnityEngine.Events.UnityAction onClick)
+    void AddButton(RectTransform parent, string label, Vector2 pos, Color c, UnityEngine.Events.UnityAction onClick, string pic = null)
     {
         var b = UiKit.Button(parent, "Btn_" + label, label, 30, c);
         UiKit.Anchor((RectTransform)b.transform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), pos, new Vector2(300f, 64f));
         b.onClick.AddListener(onClick);
+        if (pic != null) UiPics.AddToButton(b, pic, 38f);
     }
 }

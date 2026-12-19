@@ -1773,7 +1773,7 @@ public class AssemblyHud : MonoBehaviour
                 }
                 slotInfo[i].text = head + chassis + "・" + bp.blocks.Count + " 個零件\n<size=16><color=#9aa3ad>" + PlayerPrefs.GetString(SaveKey(ctx, i) + "_time", "") + "</color></size>";
             }
-            slotSave[i].GetComponentInChildren<Text>().text = bp == null ? "存" : "覆蓋";
+            slotSave[i].GetComponentInChildren<Text>().text = "存";   // 有沒有存過都寫「存」（存了就蓋掉舊的）
             var lt = slotLoad[i].GetComponentInChildren<Text>();
             lt.color = bp == null ? new Color(1f, 1f, 1f, 0.35f) : Color.white;
         }

@@ -1,30 +1,49 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 
 /// <summary>
-/// 爆炸震動畫面：只要有爆炸就呼叫 ExplosionShake.Add(力道, 爆炸位置)，離鏡頭越近震越大。
-///   力道 ÷ (1 + 距離 / 25 m)，可以疊加（連環爆會越震越大），最多 4；每秒（真實時間）消退 1.6。
-///   震的方式：鏡頭轉一點點（最多約 1.6° × 力道）＋位置抖一點點，用 Perlin 雜訊，像手持攝影機被震到。
-/// 不管鏡頭是誰在控制（追車鏡頭、失敗運鏡 Cinemachine、原地不動模式）都有效：
-///   在所有人都算完鏡頭之後（執行順序 10000 的 LateUpdate）才加上晃動，畫完這一格馬上拿掉，
-///   所以不會影響其他程式下一格算鏡頭（不會越晃越歪）。
-/// 第一次 Add 時自動掛到主攝影機上，不用手動加。
+/// 爆炸震動畫面：ExplosionShake.Small(位置) 給一顆瓦斯桶、ExplosionShake.Big(位置) 給卡車大爆炸（蘑菇雲＋衝擊波）。
+/// 每一下震動各自獨立（自己的大小、頻率、消退速度），全部加起來：
+///   小（瓦斯桶）：轉 0.5°、每秒抖 12 下、0.35 秒消退；小震動加總最多到 1.2°（連環爆不會一直疊上去）
+///   大（蘑菇雲）：轉 5°、每秒抖 30 下的猛震＋每秒 6 下的低沉搖晃（2.5°），約 3 秒慢慢收掉
+/// → 小震、小震、小震……哇，大震，然後慢慢停。
+/// 離爆炸越遠越小：× 1 / (1 + 距離 / 25 m)。時間用真實時間（慢動作時一樣震）。
+/// 在所有人都算完鏡頭之後才加上晃動，畫完這一格馬上拿掉，不會影響追車鏡頭、失敗運鏡下一格的計算。
+/// 第一次呼叫時自動掛到主攝影機上。
 /// </summary>
 [DefaultExecutionOrder(10000)]
 public class ExplosionShake : MonoBehaviour
 {
-    static float trauma;
-    const float MaxTrauma = 4f;
-    const float DecayPerSec = 1.6f;
-    const float RotDeg = 1.6f;      // 力道 1 時最多轉幾度
-    const float PosMeters = 0.12f;  // 力道 1 時最多移幾公尺
+    class Shake
+    {
+        public float deg, meters, freq, life, age, seed;
+        public bool small;
+    }
 
-    public static void Add(float amount, Vector3 at)
+    static readonly List<Shake> shakes = new List<Shake>();
+    const float SmallCapDeg = 1.2f;   // 所有小震動加起來最多轉幾度
+
+    /// <summary>一顆瓦斯桶：小、慢一點、很快就停。</summary>
+    public static void Small(Vector3 at, float size = 1f)
+    {
+        Add(at, 0.5f * size, 0.04f * size, 12f, 0.35f, true);
+    }
+
+    /// <summary>卡車大爆炸（蘑菇雲、衝擊波）：猛烈的快震＋低沉的大搖晃，約 3 秒收掉。</summary>
+    public static void Big(Vector3 at)
+    {
+        Add(at, 5f, 0.35f, 30f, 1.6f, false);    // 爆開那一下：又大又快
+        Add(at, 2.5f, 0.25f, 6f, 3.2f, false);   // 衝擊波過去後的低沉搖晃
+    }
+
+    /// <summary>自訂：deg 最多轉幾度、meters 最多移幾公尺、freq 每秒抖幾下、life 幾秒消退。</summary>
+    public static void Add(Vector3 at, float deg, float meters, float freq, float life, bool small = false)
     {
         var cam = Camera.main;
-        if (cam == null || amount <= 0f) return;
-        float d = Vector3.Distance(cam.transform.position, at);
-        trauma = Mathf.Min(MaxTrauma, trauma + amount / (1f + d / 25f));
+        if (cam == null) return;
+        float fall = 1f / (1f + Vector3.Distance(cam.transform.position, at) / 25f);
+        shakes.Add(new Shake { deg = deg * fall, meters = meters * fall, freq = freq, life = Mathf.Max(0.05f, life), seed = Random.value * 100f, small = small });
         if (cam.GetComponent<ExplosionShake>() == null) cam.gameObject.AddComponent<ExplosionShake>();
     }
 
@@ -45,20 +64,32 @@ public class ExplosionShake : MonoBehaviour
         Undo();
     }
 
+    void OnDestroy() { shakes.Clear(); }
+
     void LateUpdate()
     {
-        Undo();   // 保險：上一格沒畫到（例如被關掉）也先拿掉
-        if (trauma <= 0.001f) { trauma = 0f; return; }
-        float s = Mathf.Min(trauma, 3f);
-        float t = Time.unscaledTime * 22f;   // 慢動作時也照真實時間抖，才有震的感覺
-        Vector3 e = new Vector3(N(t, 0.3f), N(1.7f, t), N(t, t) * 0.5f) * RotDeg * s;
-        Vector3 off = new Vector3(N(t + 5f, 2.1f), N(3.3f, t + 5f), 0f) * PosMeters * s;
-        appliedRot = Quaternion.Euler(e);
-        appliedPos = transform.rotation * off;
+        Undo();
+        if (shakes.Count == 0) return;
+        float dt = Time.unscaledDeltaTime, now = Time.unscaledTime;
+        Vector3 smallRot = Vector3.zero, bigRot = Vector3.zero, pos = Vector3.zero;
+        for (int i = shakes.Count - 1; i >= 0; i--)
+        {
+            var s = shakes[i];
+            s.age += dt;
+            float k = 1f - s.age / s.life;
+            if (k <= 0f) { shakes.RemoveAt(i); continue; }
+            k *= k;   // 一開始最大，慢慢收掉
+            float t = now * s.freq + s.seed;
+            Vector3 r = new Vector3(N(t, 0.3f), N(1.7f, t), N(t, t) * 0.5f) * s.deg * k;
+            if (s.small) smallRot += r; else bigRot += r;
+            pos += new Vector3(N(t + 5f, 2.1f), N(3.3f, t + 5f), 0f) * s.meters * k;
+        }
+        smallRot = Vector3.ClampMagnitude(smallRot, SmallCapDeg);   // 連環爆：小震動疊再多也不會變成大震動
+        appliedRot = Quaternion.Euler(smallRot + bigRot);
+        appliedPos = transform.rotation * pos;
         transform.rotation = transform.rotation * appliedRot;
         transform.position += appliedPos;
         applied = true;
-        trauma = Mathf.Max(0f, trauma - Time.unscaledDeltaTime * DecayPerSec);
     }
 
     static float N(float x, float y) { return Mathf.PerlinNoise(x, y) * 2f - 1f; }

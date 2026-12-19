@@ -107,8 +107,8 @@ public static class ExplosionFx
             g.transform.localScale = Vector3.one * size;
         }
         else GasFx.Boom(pos, size);
-        ExplosionShake.Add(0.9f * size, pos);
-        FailCinematic.Shake(0.6f * size);
+        ExplosionShake.Small(pos, size);       // 小震動（連環爆疊再多也有上限）
+        FailCinematic.Shake(0.12f * size);      // 失敗運鏡的手持晃動只加一點點
         Shockwave.Spawn(pos, 9f * size, 30f, 7f * size, false);
     }
 
@@ -120,7 +120,7 @@ public static class ExplosionFx
         if (p != null) Object.Instantiate(p, ground, Quaternion.identity);
         else GasFx.Mega(pos);
         GasFx.ScreenFlash(0.85f, 0.6f);
-        ExplosionShake.Add(3.5f, pos);
+        ExplosionShake.Big(pos);               // 大震動：猛震＋低沉搖晃，約 3 秒收掉
         FailCinematic.Shake(3f);
         Shockwave.Spawn(ground + Vector3.up * 0.8f, 45f, 40f, 22f, true);
     }

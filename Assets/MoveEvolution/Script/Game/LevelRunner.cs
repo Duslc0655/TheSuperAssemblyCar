@@ -649,6 +649,7 @@ public class LevelRunner : MonoBehaviour
     {
         if (Finished || HoldFinish) return;
         Finished = true;
+        if (success) Sfx.Ui("ui_confirm", 0.6f);   // 過關：輕輕確認一聲；失敗不放音效（撞擊聲本身就夠了）
         Success = success;
         FailReason = reason;
         FailDetail = detail;

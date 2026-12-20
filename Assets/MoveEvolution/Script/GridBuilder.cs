@@ -237,6 +237,7 @@ public class GridBuilder : MonoBehaviour
         if (!typing && (mouse.rightButton.wasPressedThisFrame || (GameInput.PadRemovePressed && padCanRemove) || eRelease) && cells.TryGetValue(hit.collider.gameObject, out target))
         {
             RemoveBlock(target);
+            Sfx.Play("remove", 0.7f, 1f, 0.08f);
             return;
         }
 
@@ -278,13 +279,15 @@ public class GridBuilder : MonoBehaviour
     {
         PartDef def = PartCatalog.All[selected];
         string blocked = null;
-        if (def.type != PartType.Chassis && CurrentChassis == null) { hint = NoBaseMessage; return; }   // 沒有底座不能開始組裝
+        if (def.type != PartType.Chassis && CurrentChassis == null) { hint = NoBaseMessage; Sfx.Ui("ui_error", 0.4f); return; }   // 沒有底座不能開始組裝
         if (placeCheck != null)
             foreach (var c in PartDef.Cells(anchor, size)) { blocked = placeCheck(c, def); if (blocked != null) break; }
         if (blocked == null) blocked = JetRule(anchor, size, def);
         if (blocked == null) blocked = SupportRule(anchor, size, def);
         if (blocked == null) blocked = HeadroomRule(anchor, size, def);
         if (blocked == null) blocked = EngineKindRule(def);
+        if (blocked != null || !PlayerProgress.IsUnlocked(def) || (def.maxPerCar > 0 && CountOf(def.type) >= def.maxPerCar) || !LoadFits(def.load - def.loadCapacity))
+            Sfx.Ui("ui_error", 0.4f);   // 不能放：嗶
         if (blocked != null)
             hint = blocked;
         else if (!PlayerProgress.IsUnlocked(def))
@@ -295,6 +298,7 @@ public class GridBuilder : MonoBehaviour
             hint = LoadShortMessage();
         else
         {
+            Sfx.Play("place", 0.7f, 1f, 0.08f);   // 放上去：咚
             PlaceBlock(anchor, def, CurrentRot());
             GameObject nb;
             if (blocks.TryGetValue(anchor, out nb)) BuildPop.Play(nb, cellSize);   // 進場動畫：掉下來、變大、壓扁彈回、噴灰塵
@@ -555,6 +559,7 @@ public class GridBuilder : MonoBehaviour
             if (d.type != PartType.Chassis && !d.IsWheel) list.Add(kv.Key);
         }
         foreach (var a in list) RemoveBlock(a);
+        if (list.Count > 0) Sfx.Play("crash_light", 0.6f);   // 清空：嘩啦
         equip = new Equipment();
         RefreshDecor();
         hint = "車子清空了，只留底盤";
@@ -573,6 +578,7 @@ public class GridBuilder : MonoBehaviour
             if (body ? d.IsBodyLike : d.type == t) list.Add(kv.Key);
         }
         foreach (var a in list) RemoveBlock(a);
+        if (list.Count > 0) Sfx.Play("crash_light", 0.6f);
         return list.Count;
     }
     bool padInit, moveHeld, liftHeld;
@@ -654,7 +660,7 @@ public class GridBuilder : MonoBehaviour
         else if ((GameInput.PadRemovePressed && padCanRemove) || padRemoveRequest)
         {
             padRemoveRequest = false;
-            if (under != null) RemoveBlock(cells[under]);
+            if (under != null) { RemoveBlock(cells[under]); Sfx.Play("remove", 0.7f, 1f, 0.08f); }
             else hint = "游標這一格是空的";
         }
     }
@@ -715,6 +721,7 @@ public class GridBuilder : MonoBehaviour
 
     void ApplyBrush(BlockInfo bi, int face, bool erase)
     {
+        if (erase || brushValue >= 0) Sfx.Play("paint", 0.45f, 1f, 0.1f, 0.08f);   // 刷子：刷一下
         if (!erase && brushValue < 0)
         {
             hint = brush == Brush.Material ? "先在下面選一種材質" : brush == Brush.Paint ? "先在下面選一個顏色" : "先在下面選一張貼紙";

@@ -224,7 +224,7 @@ public class FactoryMenu : MonoBehaviour
 
     void ToggleDrive()
     {
-        TestDriveSession.NpcDrive = !TestDriveSession.NpcDrive;
+        TestDriveSession.NpcDrive = false;   // 拿掉 NPC 自動駕駛
         RefreshDrive();
     }
 
@@ -240,7 +240,7 @@ public class FactoryMenu : MonoBehaviour
             Flash("還不能出發：" + err);
             return;
         }
-        TestDriveSession.GoToCity(bp, TestDriveSession.NpcDrive);
+        TestDriveSession.GoToCity(bp, false);
     }
 
     void Flash(string msg)
@@ -309,12 +309,10 @@ public class FactoryMenu : MonoBehaviour
             tileBtns[i] = b;
         }
 
-        // 測試用
-        var test = UiKit.Button(gridView.transform, "TestUnlock", "", 18, new Color(0.45f, 0.45f, 0.48f, 1f));
-        UiKit.Anchor((RectTransform)test.transform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(30f, 26f), new Vector2(260f, 46f));
-        test.onClick.AddListener(() => { PlayerProgress.UnlockAllCommissions = !PlayerProgress.UnlockAllCommissions; RefreshTiles(); });
+        // 「測試：開放全部委託」按鈕拿掉了（12-20）；之前按過的也一起關掉
+        PlayerProgress.UnlockAllCommissions = false;
         var reset = UiKit.Button(gridView.transform, "Reset", "重置進度", 18, new Color(0.55f, 0.3f, 0.3f, 1f));
-        UiKit.Anchor((RectTransform)reset.transform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(305f, 26f), new Vector2(150f, 46f));
+        UiKit.Anchor((RectTransform)reset.transform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(30f, 26f), new Vector2(150f, 46f));
         reset.onClick.AddListener(() => { PlayerProgress.ResetAll(); RefreshTiles(); });
 
         var note = UiKit.Label(gridView.transform, "Note", "點顧客看訂單詳情", 22, FontStyle.Normal, new Color(0.4f, 0.4f, 0.4f));
@@ -344,8 +342,6 @@ public class FactoryMenu : MonoBehaviour
             bool current = TestDriveSession.CommissionId == c.id;
             UiKit.SetButtonColor(tileBtns[i], current ? activeColor : ok ? itemColor : new Color(0.5f, 0.5f, 0.52f, 1f));
         }
-        var tt = gridView.transform.Find("TestUnlock").GetComponentInChildren<Text>();
-        tt.text = PlayerProgress.UnlockAllCommissions ? "測試：全部委託已開放" : "測試：開放全部委託";
     }
 
     void BuildOrderDetail(RectTransform parent)

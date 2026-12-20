@@ -107,6 +107,7 @@ public static class ExplosionFx
             g.transform.localScale = Vector3.one * size;
         }
         else GasFx.Boom(pos, size);
+        Sfx.At("explosion", pos, Mathf.Clamp01(0.7f + 0.2f * size), 1f / Mathf.Max(0.6f, Mathf.Sqrt(size)), 0.1f, 0.08f);
         ExplosionShake.Small(pos, size);       // 小震動（連環爆疊再多也有上限）
         FailCinematic.Shake(0.12f * size);      // 失敗運鏡的手持晃動只加一點點
         Shockwave.Spawn(pos, 9f * size, 30f, 7f * size, false);
@@ -119,6 +120,7 @@ public static class ExplosionFx
         var p = Load(ref mushroomPrefab, "VFX/VFX_Mushroom");
         if (p != null) Object.Instantiate(p, ground, Quaternion.identity);
         else GasFx.Mega(pos);
+        Sfx.Play("explosion_mega", 1f, 1f, 0f, 0.5f);   // 蘑菇雲：不管多遠都很大聲
         GasFx.ScreenFlash(0.85f, 0.6f);
         ExplosionShake.Big(pos);               // 大震動：猛震＋低沉搖晃，約 3 秒收掉
         FailCinematic.Shake(3f);

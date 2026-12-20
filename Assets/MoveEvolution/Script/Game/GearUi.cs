@@ -172,7 +172,7 @@ public class GearBreak : MonoBehaviour
     float t;
     Image[] imgs;
 
-    void Start() { imgs = GetComponentsInChildren<Image>(); }
+    void Start() { imgs = GetComponentsInChildren<Image>(); Sfx.Ui("gear_break", 0.8f); }
 
     void Update()
     {

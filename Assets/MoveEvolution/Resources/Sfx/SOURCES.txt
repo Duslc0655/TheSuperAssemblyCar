@@ -1,0 +1,19 @@
+音效來源（全部 CC0 公眾領域：可商用、可修改、不用署名）
+
+真實錄音（剪接、變速、混音、濾波後使用）
+- 撞擊、零件斷裂、玻璃、木頭、水泥碎塊、碎片掉落：
+  「75 CC0 breaking / falling / hit sfx」、「100 CC0 wood & metal SFX」（OpenGameArt，rubberduck，CC0）
+  收錄於 github.com/lavenderdotpet/CC0-Public-Domain-Sounds
+- 爆炸、重擊低音：「25 CC0 bang sfx」（cannon、bang，同上收錄，CC0）
+- 車廠工具聲（放零件、拆零件、刷子）、齒輪斷掉：Ben Burnes「Toolbox Rummaging」「Smol Mechanisms」（CC0，同上收錄）
+- 雨聲：「30 CC0 sfx loops」rain（CC0，同上收錄）
+- 引擎：domasx2「racing car engine sound loops」loop_0（OpenGameArt，CC0，取自 pdsounds.org 公眾領域錄音）
+  經由 github.com/dbattaglia0823-design/Streetbound 的 assets/audio/engines/generic_cc0
+- 輪胎尖叫：audible-edge「Chrysler LHS tire squeal 02」（Freesound #71737，CC0）
+  經由 github.com/egore/openstreetmap-racer 剪好的版本
+
+介面音
+- ui_*：Kenney「Interface Sounds」（CC0）
+
+程式產生
+- wind_loop（濾波雜訊）、波動拳和乘客飛出去的「咻」聲（濾波雜訊）

@@ -234,6 +234,7 @@ public static class UiKit
         if (Comic) ApplyInk(img, baseColor);
         var b = r.gameObject.AddComponent<Button>();
         SetButtonColor(b, baseColor);
+        b.onClick.AddListener(() => Sfx.Ui("ui_click"));   // 每顆按鈕按下去都會「喀」一聲
         var t = Label(r, "Label", label, fontSize, FontStyle.Bold, Color.white);
         Stretch(t.rectTransform);
         return b;

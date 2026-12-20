@@ -29,7 +29,7 @@ public static class TestDriveSession
     public static void GoToCity(CarBlueprint bp, bool npcDrive)
     {
         Blueprint = bp;
-        NpcDrive = npcDrive;
+        NpcDrive = false;   // 12-20 拿掉 NPC 自動駕駛：一律玩家親駕（參數留著，舊的呼叫不用改）
         GoingToCity = true;
         ReturningToFactory = false;
         SceneManager.LoadScene(CityScene);

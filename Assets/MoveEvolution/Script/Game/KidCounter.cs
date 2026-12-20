@@ -427,6 +427,7 @@ public class KidCounter : MonoBehaviour
         var car = level.Car;
         if (car != null) car.BlowApart(contact, d * 18f + Vector3.up * 9f);
         SpawnBlackFlash();
+        Sfx.Play("blackflash", 1f, 1f, 0f, 0.5f);   // 黑閃：雷劈＋重拳
     }
 
     // ───────── 黑閃：閃電＋噴濺粒子（BlackFlashFx / BlackFlashSparks）─────────

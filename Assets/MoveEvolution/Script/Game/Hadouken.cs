@@ -177,6 +177,7 @@ public class Hadouken : MonoBehaviour
     {
         var t = d != null ? d.VehicleTransform : null;
         if (t == null) return;
+        Sfx.Play("hadouken", od ? 1f : 0.85f, od ? 0.85f : 1f, 0.05f, 0.1f);
         Vector3 dir = Vector3.ProjectOnPlane(t.forward * d.forwardSign, Vector3.up);
         if (dir.sqrMagnitude < 0.01f) return;
         dir.Normalize();

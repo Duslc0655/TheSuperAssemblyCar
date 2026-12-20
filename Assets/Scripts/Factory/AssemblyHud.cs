@@ -220,7 +220,7 @@ public class AssemblyHud : MonoBehaviour
             "<color=#ffd27a>Q</color> 垂直轉　<color=#ffd27a>E</color> 水平轉（薄板：平放／直立，會貼在滑鼠點的那一面）\n" +
             "紅框外不能放零件（<color=#ffd27a>H</color> 隱藏／顯示紅框）；負荷條滿了要先拿掉零件。\n" +
             "<color=#9fd8ff>手把</color>　<color=#ffd27a>L1／R1</color> 換分頁　<color=#ffd27a>十字</color> 選　<color=#ffd27a>叉叉</color> 打開種類／放置／套用　<color=#ffd27a>圈圈</color> 返回　<color=#ffd27a>方塊</color> 拿掉　<color=#ffd27a>三角</color> 轉向\n" +
-            "　　　<color=#ffd27a>左搖桿</color> 移游標　<color=#ffd27a>L2／R2</color> 上下層　<color=#ffd27a>右搖桿</color> 視角　<color=#ffd27a>L3</color> 面板大小　<color=#ffd27a>Create</color> 試駕　<color=#ffd27a>Options</color> 出發　<color=#ffd27a>R3</color> 駕駛模式\n" +
+            "　　　<color=#ffd27a>左搖桿</color> 移游標　<color=#ffd27a>L2／R2</color> 上下層　<color=#ffd27a>右搖桿</color> 視角　<color=#ffd27a>L3</color> 面板大小　<color=#ffd27a>Create</color> 試駕　<color=#ffd27a>Options</color> 出發\n" +
             "右上角的清單全部變綠就可以按 <color=#7be38f>GO</color>！",
             22, FontStyle.Normal, Color.white, TextAnchor.MiddleLeft);
         gt.supportRichText = true;
@@ -700,7 +700,7 @@ public class AssemblyHud : MonoBehaviour
         UiKit.Anchor((RectTransform)d.transform, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-24f, 190f), new Vector2(252f, 56f));
         driveText = d.GetComponentInChildren<Text>();
         d.onClick.AddListener(() => menu.ToggleDriveFromUI());
-        PadGlyph.Badges(d, PadBtn.R3, "R", 34f);
+        d.gameObject.SetActive(false);   // 拿掉玩家／NPC 切換（12-20）
 
         var go = UiKit.Button(parent, "Go", "", 30, Go);
         UiKit.Anchor((RectTransform)go.transform, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-24f, 24f), new Vector2(252f, 154f));
@@ -1584,13 +1584,13 @@ public class AssemblyHud : MonoBehaviour
         // B（Esc）：零件 → 種類 → 離開組裝（回到原本的按鈕：顧客訂單／自由組裝）
         if (GameInput.MenuBackPressed)
         {
+            Sfx.Ui("ui_back");
             if (kind != null) OpenKind(null);
             else { menu.BackFromAssembly(); return true; }
         }
         // Start（G）出發、R3（R）換駕駛、View（T）存檔／工具視窗
         if (GameInput.PadStartPressed) { menu.DepartFromUI(); return true; }
         if (GameInput.TestDrivePressed) { OpenSaves(); return true; }
-        if (GameInput.PadDriverTogglePressed) menu.ToggleDriveFromUI();
         return false;
     }
 
@@ -1605,6 +1605,7 @@ public class AssemblyHud : MonoBehaviour
         {
             padFocus = ((padFocus < 0 ? 0 : padFocus) + nav.x + padItems.Count) % padItems.Count;
             OnPadFocus();
+            Sfx.Play("ui_tick", 0.3f, 1f, 0.02f, 0.05f);   // 左右換選項：嗶
             cur = padItems[padFocus];
         }
         ZoomView();

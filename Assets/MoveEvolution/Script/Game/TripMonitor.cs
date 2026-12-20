@@ -575,6 +575,7 @@ public class TripMonitor : MonoBehaviour
         foreach (var r in riders)
         {
             if (r.seatKind != "Seat_Eject" || r.visual == null || r.visual.GetComponent<Rigidbody>() != null) continue;
+            Sfx.Play("boing", 0.9f, 1f, 0.1f, 0.1f);   // 彈射椅：彈簧
             ThrowPassenger(r.visual);
             var paE = r.visual.GetComponent<PassengerAvatar>();
             if (paE != null)
@@ -595,6 +596,7 @@ public class TripMonitor : MonoBehaviour
     void Throw(GameObject g)
     {
         if (g == null) return;
+        Sfx.Play("pop", 0.7f, 1f, 0.15f);   // 貨物掉出去
         g.transform.SetParent(null, true);
         var col = g.AddComponent<BoxCollider>();
         col.size = Vector3.one;
@@ -616,6 +618,7 @@ public class TripMonitor : MonoBehaviour
         if (pa != null)
         {
             if (pa.IsRagdoll) return;
+            Sfx.Play("yeet", 0.75f, 1f, 0.12f, 0.1f);   // 乘客飛出去：滑笛往上
             var carA = level.Car;
             var bodyA = carA != null ? carA.MainBody : null;
             Vector3 va = from != null ? from.GetPointVelocity(g.transform.position) : bodyA != null ? bodyA.linearVelocity : Vector3.zero;   // 跟著飛走的座椅的速度
@@ -623,6 +626,7 @@ public class TripMonitor : MonoBehaviour
             if (carA != null && pa.hips != null) StartCoroutine(IgnoreCarBriefly(pa.hips.gameObject, carA.transform, 0.4f));
             return;
         }
+        Sfx.Play("yeet", 0.75f, 1f, 0.12f, 0.1f);
         g.transform.SetParent(null, true);
 
         if (bodyMat == null)

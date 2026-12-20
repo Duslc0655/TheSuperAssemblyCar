@@ -83,6 +83,7 @@ public static class LevelFx
         r.velocityScale = 0.06f;
         r.lengthScale = 2f;
         r.sharedMaterial = ParticleMat(new Color(0.8f, 0.9f, 1f, 0.6f));
+        var snd = go.AddComponent<SfxParticleLoop>(); snd.clipName = "rain_loop"; snd.maxVolume = 0.35f;   // 雨聲：跟著粒子開關
         return ps;
     }
 
@@ -111,6 +112,7 @@ public static class LevelFx
         r.velocityScale = 0.12f;
         r.lengthScale = 1f;
         r.sharedMaterial = ParticleMat(new Color(1f, 1f, 1f, 0.5f));
+        var snd = go.AddComponent<SfxParticleLoop>(); snd.clipName = "wind_loop"; snd.maxVolume = 0.4f;   // 風聲
         return ps;
     }
 

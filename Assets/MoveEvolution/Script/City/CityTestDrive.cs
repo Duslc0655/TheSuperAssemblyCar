@@ -5,7 +5,6 @@ using UnityEngine.UI;
 
 /// <summary>
 /// 城市實測：把車廠帶過來的藍圖生成在車廠門口的路上，玩家親駕或交給 NPC（RoadDriver）開。
-///   N   切換 玩家親駕 / NPC 自動
 ///   R   車翻了或卡住時，放回最近的車道（委託中：整趟重來）
 ///   Esc 回車廠（車子的配置會帶回去）
 /// 剛到城市時先播出車廠的過場（FactoryExitCutscene），Esc 跳過。
@@ -52,7 +51,7 @@ public class CityTestDrive : MonoBehaviour
     void Awake()
     {
         net = RoadNetwork.Instance;
-        npc = TestDriveSession.NpcDrive;
+        npc = false;   // 一律玩家親駕（拿掉 NPC 自動駕駛）
         TestDriveSession.GoingToCity = false;
 
         Vector3 pos; Quaternion rot;
@@ -222,7 +221,6 @@ public class CityTestDrive : MonoBehaviour
 
         // 鍵盤 N／R／Esc，手把 View／Y／Start
         {
-            if (GameInput.ToggleDriverPressed) ToggleMode();
             if (GameInput.ResetPressed)
             {
                 // 委託中按 R：整趟重來（乘客、事件都重置）
@@ -285,14 +283,14 @@ public class CityTestDrive : MonoBehaviour
         canvas.transform.SetParent(transform, false);
 
         var panel = UiKit.Panel(canvas.transform, "Panel", new Color(0.07f, 0.07f, 0.08f, 0.72f));
-        UiKit.Anchor(panel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -24f), new Vector2(360f, 128f));
+        UiKit.Anchor(panel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -24f), new Vector2(360f, 70f));   // 拿掉駕駛模式按鈕後變矮
         var pr = panel.rectTransform;
 
         modeBtn = UiKit.Button(pr, "ModeBtn", "", 26, new Color(0.16f, 0.17f, 0.19f, 0.95f));
         UiKit.Anchor((RectTransform)modeBtn.transform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -10f), new Vector2(340f, 54f));
         modeText = modeBtn.GetComponentInChildren<Text>();
         modeBtn.onClick.AddListener(ToggleMode);
-        PadGlyph.Badges(modeBtn, PadBtn.View, "N", 34f);
+        modeBtn.gameObject.SetActive(false);   // 拿掉玩家／NPC 切換
 
         const string K = "<color=#ffd27a>";
         var help = UiKit.Label(pr, "Help",
@@ -314,24 +312,24 @@ public class CityTestDrive : MonoBehaviour
         pp.root.anchoredPosition = new Vector2(16f, 34f);
         pp.Set(new List<PadPrompts.Item> { new PadPrompts.Item(level != null ? "重來" : "放回車道", PadBtn.Y) });
 
-        // 手把：畫面下方的駕駛提示
-        var dp = new PadPrompts(canvas.transform, "DrivePrompts", 34f, 1f);
-        dp.root.anchorMin = dp.root.anchorMax = new Vector2(1f, 0f);
-        dp.root.sizeDelta = new Vector2(0f, 38f);
-        dp.root.anchoredPosition = new Vector2(-48f, 56f);
+        // 手把：右上角的駕駛提示（直的一排；PadPrompts 直排是第一項在最下面，所以倒過來放，油門在最上面）
+        var dp = new PadPrompts(canvas.transform, "DrivePrompts", 34f, 1f, true, true);
+        dp.root.anchorMin = dp.root.anchorMax = new Vector2(1f, 1f);
+        dp.root.sizeDelta = Vector2.zero;
+        dp.root.anchoredPosition = new Vector2(-28f, -(28f + 4 * 42f + 34f));
         dp.Set(new List<PadPrompts.Item> {
-            new PadPrompts.Item("油門", PadBtn.RT), new PadPrompts.Item("煞車／倒車", PadBtn.LT), new PadPrompts.Item("轉向", PadBtn.LStick),
-            new PadPrompts.Item("手煞車", PadBtn.A), new PadPrompts.Item("視角", PadBtn.RStick) });
+            new PadPrompts.Item("視角", PadBtn.RStick), new PadPrompts.Item("手煞車", PadBtn.A), new PadPrompts.Item("轉向", PadBtn.LStick),
+            new PadPrompts.Item("煞車／倒車", PadBtn.LT), new PadPrompts.Item("油門", PadBtn.RT) });
         drivePrompts = dp.root.gameObject;
 
-        // 鍵盤：同一個位置的駕駛提示
-        var dk = new PadPrompts(canvas.transform, "DriveKeys", 34f, 1f, false);
-        dk.root.anchorMin = dk.root.anchorMax = new Vector2(1f, 0f);
-        dk.root.sizeDelta = new Vector2(0f, 38f);
-        dk.root.anchoredPosition = new Vector2(-48f, 56f);
+        // 鍵盤：同一個位置（右上角）的駕駛提示
+        var dk = new PadPrompts(canvas.transform, "DriveKeys", 34f, 1f, false, true);
+        dk.root.anchorMin = dk.root.anchorMax = new Vector2(1f, 1f);
+        dk.root.sizeDelta = Vector2.zero;
+        dk.root.anchoredPosition = new Vector2(-28f, -(28f + 3 * 42f + 34f));
         dk.Set(new List<PadPrompts.Item> {
-            new PadPrompts.Item("油門", new[] { "W" }), new PadPrompts.Item("煞車／倒車", new[] { "S" }), new PadPrompts.Item("轉向", new[] { "A", "D" }),
-            new PadPrompts.Item("手煞車", new[] { "Space" }) });
+            new PadPrompts.Item("手煞車", new[] { "Space" }), new PadPrompts.Item("轉向", new[] { "A", "D" }),
+            new PadPrompts.Item("煞車／倒車", new[] { "S" }), new PadPrompts.Item("油門", new[] { "W" }) });
         driveKeys = dk.root.gameObject;
 
         statusText = UiKit.Label(canvas.transform, "Status", "", 28, FontStyle.Bold, new Color(1f, 0.75f, 0.4f));

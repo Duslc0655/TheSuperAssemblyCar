@@ -19,6 +19,8 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
     public float steerSign = 1f;                // 如果按 D 輪胎往左轉，改成 -1
     [Tooltip("水晶球方向盤：左右顛倒")]
     public bool invertSteer;
+    [Tooltip("水晶球方向盤：別的車、行人、障礙物這些會動的東西直接穿過去（地面、建築照樣會撞）")]
+    public bool ghostThrough;
     [Tooltip("街機搖桿：搓招 ↓↘→＋攻擊鍵 從車頭發射波動拳（Hadouken.cs、PlayerVehicleInput）")]
     public bool hadouken;
 
@@ -138,6 +140,10 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
     public Rigidbody MainBody { get { return mainChunk != null ? mainChunk.rb : null; } }
     /// <summary>目前的轉向輸入（-1 左 ～ 1 右，玩家和 NPC 都一樣）。給車上的角色轉方向盤用。</summary>
     public float SteerAmount { get { return Mathf.Clamp(inSteer * steerSign, -1f, 1f); } }
+    /// <summary>目前的油門輸入（-1 倒車 ～ 1）。給引擎聲用。</summary>
+    public float ThrottleInput { get { return inThrottle; } }
+    /// <summary>有沒有在踩煞車或拉手煞車。給輪胎聲用。</summary>
+    public bool BrakeInput { get { return inBrake > 0.05f || inHandbrake; } }
     // 主車體上還在的方塊（找座位、載物籃用）
     public List<BlockInfo> MainBlocks { get { return mainChunk != null ? mainChunk.blocks : new List<BlockInfo>(); } }
     public bool IsFlippedNow { get { return mainChunk != null && Vector3.Dot(mainChunk.transform.up, Vector3.up) < 0.35f; } }
@@ -900,6 +906,35 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
         w.chunk = null;
     }
 
+    // ───────── 水晶球方向盤：穿透障礙物 ─────────
+    // 車子附近有 Rigidbody 的東西（NPC 車、行人、三角錐、瓦斯桶、別人掉的零件……）全部跟自己的碰撞體互相忽略；
+    // 沒有 Rigidbody 的（地面、建築、路燈）照樣會撞。自己車上的東西（乘客、貨物、零件）不算。
+    readonly HashSet<Collider> ghostIgnored = new HashSet<Collider>();
+    readonly List<Collider> ghostOwn = new List<Collider>();
+    static readonly Collider[] ghostBuf = new Collider[96];
+    int ghostOwnCount = -1;
+
+    void GhostStep()
+    {
+        if (mainChunk == null || mainChunk.rb == null) return;
+        // 自己的碰撞體變了（撞斷、零件掉了）：重新整理
+        GetComponentsInChildren(true, ghostOwn);
+        if (ghostOwn.Count != ghostOwnCount) { ghostOwnCount = ghostOwn.Count; ghostIgnored.Clear(); }
+
+        Vector3 c = mainChunk.rb.worldCenterOfMass;
+        float r = 6f + mainChunk.rb.linearVelocity.magnitude * 0.3f;   // 開越快看越遠，免得高速時來不及
+        int n = Physics.OverlapSphereNonAlloc(c, r, ghostBuf, ~0, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < n; i++)
+        {
+            var o = ghostBuf[i];
+            if (o == null || o.isTrigger || o.attachedRigidbody == null) continue;
+            if (o.transform.IsChildOf(transform)) continue;   // 自己車上的
+            if (!ghostIgnored.Add(o)) continue;
+            foreach (var mine in ghostOwn)
+                if (mine != null && !mine.isTrigger) Physics.IgnoreCollision(mine, o, true);
+        }
+    }
+
     void RefreshIgnores()
     {
         foreach (var w in wheels)
@@ -947,8 +982,26 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
 
     // ───────────────────────── 撞擊 ─────────────────────────
 
+    float impactSfxAt;
+
+    /// <summary>撞擊聲：只看撞進去的速度（垂直於接觸面），開在地上滑過去不算。</summary>
+    void ImpactSound(Collision col)
+    {
+        if (col.contactCount == 0 || Time.time < impactSfxAt) return;
+        var cp = col.GetContact(0);
+        float v = Mathf.Abs(Vector3.Dot(col.relativeVelocity, cp.normal));
+        if (v < 3f) return;
+        impactSfxAt = Time.time + 0.15f;
+        if (v > 11f) Sfx.At("crash_heavy", cp.point, Mathf.Clamp01(0.4f + v / 30f));
+        else Sfx.At("crash_light", cp.point, Mathf.Clamp01(v / 11f) * 0.8f);
+        // 撞到牆、房子這種固定不動的東西（沒有剛體、接觸面不是地面）：再疊一層水泥／磚塊碎裂聲
+        if (v > 6f && col.rigidbody == null && Mathf.Abs(cp.normal.y) < 0.6f)
+            Sfx.At("break_rock", cp.point, Mathf.Clamp01(v / 20f), 1f, 0.1f, 0.1f);
+    }
+
     public void ReportImpact(Collision col)
     {
+        ImpactSound(col);
         // 機車：被撞或撞到牆（接觸面是側面／正面，不是地面）超過 crashImpactDv 就摔車
         if (IsTwoWheel && !crashed && mainChunk != null && col.contactCount > 0 && Mathf.Abs(col.GetContact(0).normal.y) < 0.7f)
         {
@@ -1072,6 +1125,7 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
     void BreakBlock(BlockInfo b, Vector3 point)
     {
         b.broken = true;
+        Sfx.At(b.mat == 5 ? "break_glass" : b.mat == 1 ? "break_wood" : "break_metal", point, 0.75f, 1f, 0.15f, 0.06f);   // 玻璃碎、木頭裂、金屬噹
         Vector3 dir = b.transform.position - point;
         dir.y += 0.3f;
         dir = dir.sqrMagnitude > 0.0001f ? dir.normalized : Vector3.up;
@@ -1165,8 +1219,11 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
 
     // ───────────────────────── 駕駛 ─────────────────────────
 
+    bool carAudioAdded;
+
     void FixedUpdate()
     {
+        if (!carAudioAdded) { carAudioAdded = true; if (GetComponent<CarAudio>() == null) gameObject.AddComponent<CarAudio>(); }   // 引擎聲、輪胎聲
         ProcessPending();
 
         int driveWheels = CountDriveWheels();
@@ -1197,6 +1254,7 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
         if (jelly) JellyStep();
         if (kite) KiteStep();
         if (hasNano) NanoStep();
+        if (ghostThrough) GhostStep();
 
         // 引擎：渦輪／發條／電動的倍率；噴射往前推；反重力整台浮起來（輪子只是掛著空轉）
         float eTq, eSp;
@@ -1406,6 +1464,22 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
 
     GUIStyle hudBox;
 
+    /// <summary>時速框這一格在螢幕上的位置（GUI 座標：原點左上）。氣象快報用來避開它。</summary>
+    public static Rect HudScreenRect;
+    RectTransform statusPanel;
+    float statusLookAt;
+
+    RectTransform StatusPanel()
+    {
+        if (statusPanel == null && Time.unscaledTime >= statusLookAt)
+        {
+            statusLookAt = Time.unscaledTime + 1f;
+            var go = GameObject.Find("StatusBg");
+            statusPanel = go != null ? go.transform as RectTransform : null;
+        }
+        return statusPanel != null && statusPanel.gameObject.activeInHierarchy ? statusPanel : null;
+    }
+
     void OnGUI()
     {
         if (!showHud || mainChunk == null) return;
@@ -1423,6 +1497,16 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
         float h = (46f + (useFuel ? 22f : 0f) + (warn != null ? 26f : 0f)) * (comic ? ui * 1.35f : 1f);
         float bottom = comic ? (UiKit.FrameGutter + UiKit.FrameLine + 24f) * ui : 10f;
         Rect r = new Rect((Screen.width - w) / 2f, Screen.height - h - bottom, w, h);
+        // 委託關卡：放在左下乘客欄（舒適度那一排，LevelHud 的 StatusBg）正上方，靠左對齊
+        var st = StatusPanel();
+        if (st != null)
+        {
+            var c = new Vector3[4];
+            st.GetWorldCorners(c);   // Overlay 畫布：螢幕像素，原點在左下；GUI 的原點在左上
+            r.x = c[0].x;
+            r.y = Screen.height - c[1].y - h - 10f * ui;
+        }
+        HudScreenRect = r;
         if (comic)
         {
             if (hudBox == null)

@@ -1494,20 +1494,26 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
         bool comic = UiKit.Comic;
         float ui = Screen.height / 1080f;   // 跟 uGUI 一樣以 1080p 為準縮放
         float w = 300f * (comic ? ui * 1.35f : 1f);
+        // 有左下乘客欄（舒適度那一排）就跟它一樣寬
+        var st = StatusPanel();
+        Vector3[] stc = null;
+        if (st != null)
+        {
+            stc = new Vector3[4];
+            st.GetWorldCorners(stc);   // Overlay 畫布：螢幕像素，原點在左下；GUI 的原點在左上
+            w = stc[2].x - stc[0].x;
+        }
         float h = (46f + (useFuel ? 22f : 0f) + (warn != null ? 26f : 0f)) * (comic ? ui * 1.35f : 1f);
         float bottom = comic ? (UiKit.FrameGutter + UiKit.FrameLine + 24f) * ui : 10f;
         Rect r = new Rect((Screen.width - w) / 2f, Screen.height - h - bottom, w, h);
-        // 固定在左下乘客欄（舒適度那一排，LevelHud 的 StatusBg：離左 24、離底 24、高 196）正上方，靠左對齊。
-        // 有乘客欄就照它實際的位置；沒有（車廠試駕、自由開）也放在同一個位置
+        // 有左下乘客欄（舒適度那一排，LevelHud 的 StatusBg）：疊在它正上方，左右對齊、一樣寬。
+        // 沒有乘客欄（車廠試駕、自由開）：直接降到左下角底部
         r.x = 24f * ui;
-        r.y = Screen.height - (24f + 196f) * ui - h - 10f * ui;
-        var st = StatusPanel();
-        if (st != null)
+        r.y = Screen.height - 24f * ui - h;
+        if (stc != null)
         {
-            var c = new Vector3[4];
-            st.GetWorldCorners(c);   // Overlay 畫布：螢幕像素，原點在左下；GUI 的原點在左上
-            r.x = c[0].x;
-            r.y = Screen.height - c[1].y - h - 10f * ui;
+            r.x = stc[0].x;
+            r.y = Screen.height - stc[1].y - h - 10f * ui;
         }
         HudScreenRect = r;
         if (comic)

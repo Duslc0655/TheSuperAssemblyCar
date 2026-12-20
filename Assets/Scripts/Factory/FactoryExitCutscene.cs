@@ -41,8 +41,10 @@ public class FactoryExitCutscene : MonoBehaviour
     public bool Playing { get => playing; private set { if (playing == value) return; playing = value; playingCount += value ? 1 : -1; } }
     /// <summary>有出車過場正在播（VehicleDriver 用來藏底部的時速框）。</summary>
     public static bool AnyPlaying => playingCount > 0;
+    /// <summary>下黑邊現在多高（畫布單位，0～110）。氣象快報用來站在黑邊上、跟著黑邊收下來。</summary>
+    public static float BottomBarHeight;
     static int playingCount;
-    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)] static void ResetStatic() { playingCount = 0; }
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)] static void ResetStatic() { playingCount = 0; BottomBarHeight = 0f; }
 
     System.Action onDone;
     Transform car;
@@ -182,6 +184,7 @@ public class FactoryExitCutscene : MonoBehaviour
         float bar = Mathf.Clamp01(time / 0.5f) * Mathf.Clamp01((duration - time) / 0.4f);
         if (barTop != null) barTop.sizeDelta = new Vector2(0f, 110f * bar);
         if (barBottom != null) barBottom.sizeDelta = new Vector2(0f, 110f * bar);
+        BottomBarHeight = 110f * bar;
 
         if (u >= 1f) Finish();
     }
@@ -215,6 +218,7 @@ public class FactoryExitCutscene : MonoBehaviour
         Unfreeze();
         if (cam != null) cam.fieldOfView = oldFov;
         if (ui != null) Destroy(ui);
+        BottomBarHeight = 0f;
         var cb = onDone;
         onDone = null;
         if (cb != null) cb();
@@ -254,6 +258,7 @@ public class FactoryExitCutscene : MonoBehaviour
     {
         if (Playing) { Playing = false; Unfreeze(); }
         if (ui != null) Destroy(ui);
+        BottomBarHeight = 0f;
     }
 
     // ───────── 畫面 ─────────

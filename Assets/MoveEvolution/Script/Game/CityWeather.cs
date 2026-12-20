@@ -414,9 +414,19 @@ public class CityWeather : MonoBehaviour
         float t = Time.unscaledTime - tvStart - TvDelay;
         float typeTime = tvText.Length / TvCharsPerSec;
         // 滑進來（0.35 秒）→ 打字 → 停一下 → 滑出去
+        // 出車過場中：字卡站在下黑邊上面；過場結束黑邊收掉時跟著一起降下來。
+        // 過場播完才開始算「停一下再滑出去」，不會過場還沒結束就先走了。
+        if (FactoryExitCutscene.AnyPlaying) tvReleaseAt = -1f;
+        else if (tvReleaseAt < 0f) tvReleaseAt = Time.unscaledTime;
+        float rest = Mathf.Max(tvRestY, FactoryExitCutscene.BottomBarHeight + 10f);
         float inK = Mathf.Clamp01(t / 0.35f);
-        float outK = Mathf.Clamp01((t - typeTime - TvHold) / 0.35f);
-        float y = Mathf.Lerp(-260f, tvRestY, Smooth(inK)) + Mathf.Lerp(0f, -(tvRestY + 260f), Smooth(outK));
+        float outK = 0f;
+        if (tvReleaseAt >= 0f)
+        {
+            float outStart = Mathf.Max(typeTime, tvReleaseAt - tvStart - TvDelay) + TvHold;
+            outK = Mathf.Clamp01((t - outStart) / 0.35f);
+        }
+        float y = Mathf.Lerp(-260f, rest, Smooth(inK)) + Mathf.Lerp(0f, -(rest + 260f), Smooth(outK));
         tv.anchoredPosition = new Vector2(0f, y);
         int n = Mathf.Clamp(Mathf.FloorToInt(Mathf.Max(0f, t - 0.35f) * TvCharsPerSec), 0, tvText.Length);
         tvBody.text = tvText.Substring(0, n);
@@ -425,6 +435,7 @@ public class CityWeather : MonoBehaviour
 
     // 快報固定停在畫面正中間下方（離底 30）；寬 1000，不會碰到左下時速框、右下小地圖
     const float tvRestY = 30f;
+    float tvReleaseAt = -1f;   // 出車過場結束的時間（還在播是 -1）
 
     static float Smooth(float x) { return x * x * (3f - 2f * x); }
 

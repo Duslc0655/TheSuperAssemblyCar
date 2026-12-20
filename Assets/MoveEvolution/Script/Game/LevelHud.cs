@@ -128,17 +128,20 @@ public class LevelHud : MonoBehaviour
     void BuildStatus()
     {
         var m = level.Monitor;
-        const float itemW = 120f;
+        // 寬度固定＝時速表的寬（VehicleDriver 的時速框：300 × 1.35），時速表疊在正上方剛好對齊；
+        // 乘客＋貨物多的時候每一格變窄（最寬 120），少的時候置中
+        const float w = 405f;
         int n = m.riders.Count + m.loads.Count;
-        float w = Mathf.Max(280f, 20f + n * itemW);
+        float itemW = Mathf.Min(120f, (w - 20f) / Mathf.Max(1, n));
+        float x0 = 10f + ((w - 20f) - n * itemW) * 0.5f;
         var bg = UiKit.Panel(canvas.transform, "StatusBg", new Color(0.05f, 0.05f, 0.06f, 0.72f));
         UiKit.Anchor(bg.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(24f, 24f), new Vector2(w, 196f));
         hudParts.Add(bg.gameObject);
         var pr = bg.rectTransform;
 
         int k = 0;
-        foreach (var r in m.riders) riderSlots.Add(AddSlot(pr, 10f + (k++) * itemW, itemW, UiIcon.FaceHappy, r.spec.name, r.seat == null));
-        foreach (var l in m.loads) loadSlots.Add(AddSlot(pr, 10f + (k++) * itemW, itemW, UiIcon.Cargo, l.spec.name, l.box == null, UiPics.Cargo(l.spec.name)));
+        foreach (var r in m.riders) riderSlots.Add(AddSlot(pr, x0 + (k++) * itemW, itemW, UiIcon.FaceHappy, r.spec.name, r.seat == null));
+        foreach (var l in m.loads) loadSlots.Add(AddSlot(pr, x0 + (k++) * itemW, itemW, UiIcon.Cargo, l.spec.name, l.box == null, UiPics.Cargo(l.spec.name)));
 
         // G 力表：一條細條＋數字
         gText = UiKit.Label(pr, "GText", "", 20, FontStyle.Bold, Color.white, TextAnchor.MiddleLeft);
@@ -246,7 +249,7 @@ public class LevelHud : MonoBehaviour
         bool late = level.Elapsed > level.TargetTime;
         info.text = "剩 " + level.DistanceToGoal.ToString("0") + " m　" +
                     (late ? "<color=#ff8a70>" : "") + Diagnosis.Clock(level.Elapsed) + (late ? "</color>" : "") + " / " + Diagnosis.Clock(level.TargetTime) +
-                    (Time.time - level.LastRerouteTime < 2.5f ? "　<color=#7fd8ff>已重新規劃路線</color>"
+                    (Time.time - level.LastRerouteTime < 2.5f ? ""   // 重新規劃路線時不顯示字（藍線自己換掉就好）
                      : level.NavOff > 15f ? "　<color=#ffb050>偏離路線</color>" : "");
 
         for (int i = 0; i < m.riders.Count && i < riderSlots.Count; i++)

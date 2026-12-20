@@ -372,11 +372,11 @@ public class CityWeather : MonoBehaviour
 
         // 氣象台快報（漫畫說明框）：米白圓角框，左上角斜貼紅色「怪天鎮氣象台」標籤
         tv = UiKit.NewUI("WeatherTV", canvas.transform);
-        UiKit.Anchor(tv, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, -260f), new Vector2(1100f, 190f));
+        UiKit.Anchor(tv, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, -260f), new Vector2(1000f, 190f));
 
         var box = UiKit.Panel(tv, "TvCard", UiKit.Cream);
         box.raycastTarget = false;
-        UiKit.Anchor(box.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 0f), Vector2.zero, new Vector2(1100f, 160f));
+        UiKit.Anchor(box.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 0f), Vector2.zero, new Vector2(1000f, 160f));
 
         IconKit.Add(box.rectTransform, kind == Kind.Gale || kind == Kind.Storm ? UiIcon.Wind : kind == Kind.Flood ? UiIcon.Flood : UiIcon.Rain,
                     p.icon, new Vector2(0f, 0.5f), new Vector2(64f, 0f), 72f);
@@ -416,7 +416,6 @@ public class CityWeather : MonoBehaviour
         // 滑進來（0.35 秒）→ 打字 → 停一下 → 滑出去
         float inK = Mathf.Clamp01(t / 0.35f);
         float outK = Mathf.Clamp01((t - typeTime - TvHold) / 0.35f);
-        if (tvRestY < 0f) tvRestY = PickTvY();
         float y = Mathf.Lerp(-260f, tvRestY, Smooth(inK)) + Mathf.Lerp(0f, -(tvRestY + 260f), Smooth(outK));
         tv.anchoredPosition = new Vector2(0f, y);
         int n = Mathf.Clamp(Mathf.FloorToInt(Mathf.Max(0f, t - 0.35f) * TvCharsPerSec), 0, tvText.Length);
@@ -424,36 +423,8 @@ public class CityWeather : MonoBehaviour
         if (outK >= 1f) { Destroy(tv.gameObject); tv = null; }
     }
 
-    float tvRestY = -1f;
-
-    /// <summary>
-    /// 快報停在哪個高度：盡量放低（離底 64），但左下的乘客欄（LevelHud StatusBg）、右下的小地圖（MapFrame）
-    /// 如果左右有重疊，就停在它們上面，不會擋到。
-    /// </summary>
-    float PickTvY()
-    {
-        float y = 64f;
-        if (tv == null) return y;
-        var tc = new Vector3[4];
-        tv.GetWorldCorners(tc);   // Overlay 畫布：世界座標＝螢幕像素（0 左下、2 右上）
-        float scale = tv.lossyScale.y > 0.0001f ? tv.lossyScale.y : 1f;
-        foreach (var name in new[] { "StatusBg", "MapFrame" })
-        {
-            var go = GameObject.Find(name);
-            if (go == null) continue;
-            var rt = go.transform as RectTransform;
-            if (rt == null) continue;
-            var c = new Vector3[4];
-            rt.GetWorldCorners(c);
-            bool overlapX = c[0].x < tc[2].x && c[2].x > tc[0].x;
-            if (overlapX) y = Mathf.Max(y, c[2].y / scale + 12f);
-        }
-        // 車子的時速框（OnGUI 畫的，在乘客欄上面）
-        var hr = VehicleDriver.HudScreenRect;
-        if (hr.width > 0f && hr.xMin < tc[2].x && hr.xMax > tc[0].x)
-            y = Mathf.Max(y, (Screen.height - hr.yMin) / scale + 12f);
-        return y;
-    }
+    // 快報固定停在畫面正中間下方（離底 30）；寬 1000，不會碰到左下時速框、右下小地圖
+    const float tvRestY = 30f;
 
     static float Smooth(float x) { return x * x * (3f - 2f * x); }
 

@@ -1497,7 +1497,10 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
         float h = (46f + (useFuel ? 22f : 0f) + (warn != null ? 26f : 0f)) * (comic ? ui * 1.35f : 1f);
         float bottom = comic ? (UiKit.FrameGutter + UiKit.FrameLine + 24f) * ui : 10f;
         Rect r = new Rect((Screen.width - w) / 2f, Screen.height - h - bottom, w, h);
-        // 委託關卡：放在左下乘客欄（舒適度那一排，LevelHud 的 StatusBg）正上方，靠左對齊
+        // 固定在左下乘客欄（舒適度那一排，LevelHud 的 StatusBg：離左 24、離底 24、高 196）正上方，靠左對齊。
+        // 有乘客欄就照它實際的位置；沒有（車廠試駕、自由開）也放在同一個位置
+        r.x = 24f * ui;
+        r.y = Screen.height - (24f + 196f) * ui - h - 10f * ui;
         var st = StatusPanel();
         if (st != null)
         {

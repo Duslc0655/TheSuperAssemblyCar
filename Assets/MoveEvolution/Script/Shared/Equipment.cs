@@ -60,7 +60,7 @@ public static class EquipmentCatalog
         "什麼都普通，初始就有。",
         "轉得慢、轉不多，但很穩。（靈活 −1、穩定 +2）",
         "轉向角大、反應快，高速也轉得動；容易甩尾。（靈活 +2、穩定 −1）",
-        "左右顛倒：往左打變右轉、往右打變左轉。（靈活 +1、舒適 −1）\n但車子被水晶球的力量包住：別的車、行人、三角錐、瓦斯桶這些會動的障礙物，都能直接穿過去！（牆壁、建築、地面照樣會撞）",
+        "左右顛倒：往左打變右轉、往右打變左轉。（靈活 +1、舒適 −1）\n但水晶球能讓車子變成靈魂：別的車、行人、三角錐、瓦斯桶這些會動的障礙物，可以直接穿過去 3 次！（牆壁、建築、地面照樣會撞）\n穿完 3 次水晶球就碎了，方向也恢復正常。",
         "開起來跟一般方向盤一樣；搓招 ↓↘→＋攻擊鍵 從車頭發射波動拳，把擋路的車轟飛！（鍵盤 S→D＋滑鼠左鍵；手把 ↓↘→＋□／×／○）兩個攻擊鍵一起按是 OD 波動拳：打兩下！",
     };
     public static readonly float[] WheelLoad = { 0f, 1f, 1f, 0.5f, 1.5f };
@@ -285,7 +285,7 @@ public static class EquipmentCatalog
         {
             case 1: d.maxSteerAngle = 20f; d.highSpeedSteerFactor = 0.5f; d.steerSpring = 90f; break;    // 卡車：轉得慢、轉不多
             case 2: d.maxSteerAngle = 36f; d.highSpeedSteerFactor = 0.55f; d.steerSpring = 320f; break;  // 賽車：轉得多、反應快
-            case 3: d.maxSteerAngle = 30f; d.invertSteer = true; d.ghostThrough = true; break;            // 水晶球：左右顛倒，但能穿過會動的障礙物
+            case 3: d.maxSteerAngle = 30f; d.invertSteer = true; d.ghostThrough = true; d.ghostCharges = 3; break;   // 水晶球：左右顛倒，能穿過會動的障礙物 3 次，用完碎掉、方向恢復
             case 4: d.maxSteerAngle = 28f; d.hadouken = true; break;                                      // 街機搖桿：波動拳
             default: d.maxSteerAngle = 28f; break;                                                         // 汽車
         }

@@ -245,6 +245,8 @@ public static class Diagnosis
                     break;
                 case HazardKind.KidCrossing:
                 case HazardKind.SuddenStop:
+                    var ss = h as SuddenStopHazard;
+                    if (ss != null && ss.Blasted) { lines.Add("・" + h.Title + "：前車被波動拳轟飛了，急煞沒發生"); break; }
                     lines.Add("・" + h.Title + "：最大煞車／轉向 " + h.PeakHorizontalG.ToString("0.00") + " G");
                     break;
                 case HazardKind.Rain:

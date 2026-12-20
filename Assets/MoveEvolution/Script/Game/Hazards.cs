@@ -725,6 +725,38 @@ public class SuddenStopHazard : Hazard
     bool spent;   // 已經對玩家演過（或被超車、不用演了）
     public override bool Locked => Entered || spent || phase == Phase.Braking;
 
+    // ───── 前車被波動拳轟掉：這一關的急煞直接解除，算玩家處理掉了 ─────
+    /// <summary>前車在急煞之前（或急煞中）被波動拳轟飛報廢了。</summary>
+    public bool Blasted { get; private set; }
+    static readonly List<SuddenStopHazard> all = new List<SuddenStopHazard>();
+    void OnEnable() { all.Add(this); }
+    void OnDisable() { all.Remove(this); }
+
+    /// <summary>Hadouken 打到 NPC 車時呼叫：是哪一關的急煞前車，那一關就解除。</summary>
+    public static void NotifyBlasted(SimpleVehicle v)
+    {
+        if (v == null) return;
+        for (int i = all.Count - 1; i >= 0; i--)
+        {
+            var h = all[i];
+            if (h != null && h.lead == v && !h.spent && !h.retired) h.OnBlasted();
+        }
+    }
+
+    void OnBlasted()
+    {
+        Blasted = true;
+        Entered = true;          // 診斷書不會寫成「還沒開到」；之後開進來也不再跳「前方事件」
+        spent = true;
+        phase = Phase.Normal;    // 報廢的前車照普通 NPC 的規則清掉（救護拖吊會來收）
+        timer = 0f;
+        if (leadDriver != null) leadDriver.enabled = false;
+        // 這一關失效：路面的粉紅色圈圈、路邊三角錐收掉
+        foreach (Transform c in transform)
+            if (c.name == "Marker" || c.name == "Cone") Destroy(c.gameObject);
+        if (level != null && level.Hud != null) level.Hud.Banner("前車被轟飛了！急煞解除", new Color(1f, 0.8f, 0.25f));
+    }
+
     // 被搬到新路線時：前車不要憑空消失，放它變成普通 NPC 開走；路面標記收掉
     public override void Retire()
     {

@@ -323,10 +323,10 @@ public class Hadouken : MonoBehaviour
             var m = flame.main; m.startLifetime = new ParticleSystem.MinMaxCurve(0.2f, 0.28f); m.startSpeed = 0f;
             m.startSize = sheetTail ? new ParticleSystem.MinMaxCurve(R * 2.0f, R * 2.8f) : new ParticleSystem.MinMaxCurve(R * 1.3f, R * 1.9f);
             m.startColor = Color.white;
-            var e = flame.emission; e.rateOverTime = od ? 200f : 160f;
+            var e = flame.emission; e.rateOverTime = od ? 150f : 130f;
             var s = flame.shape; s.shapeType = ParticleSystemShapeType.Sphere; s.radius = R * 0.6f;
             var iv = flame.inheritVelocity; iv.enabled = true; iv.mode = ParticleSystemInheritVelocityMode.Initial; iv.curve = 0.55f;
-            var nz = flame.noise; nz.enabled = true; nz.strength = 1.2f; nz.frequency = 1.5f; nz.scrollSpeed = 1f; nz.quality = ParticleSystemNoiseQuality.Medium;
+            var nz = flame.noise; nz.enabled = true; nz.strength = 1.2f; nz.frequency = 1.5f; nz.scrollSpeed = 1f; nz.quality = ParticleSystemNoiseQuality.Low;
             var col = flame.colorOverLifetime; col.enabled = true;
             var g = new Gradient();
             g.SetKeys(od ? new[] { new GradientColorKey(GoldCore, 0f), new GradientColorKey(Blue, 0.35f), new GradientColorKey(Gold, 1f) }
@@ -360,7 +360,7 @@ public class Hadouken : MonoBehaviour
             m.startSpeed = new ParticleSystem.MinMaxCurve(2f, 7f);
             m.startSize = new ParticleSystem.MinMaxCurve(0.05f, 0.11f);
             m.startColor = od ? new ParticleSystem.MinMaxGradient(Blue, Gold) : new ParticleSystem.MinMaxGradient(Core, accent);
-            var e = sparks.emission; e.rateOverTime = od ? 120f : 70f;
+            var e = sparks.emission; e.rateOverTime = od ? 85f : 60f;
             var s = sparks.shape; s.shapeType = ParticleSystemShapeType.Cone; s.angle = 35f; s.radius = R * 0.5f; s.rotation = new Vector3(0f, 180f, 0f);
             var iv = sparks.inheritVelocity; iv.enabled = true; iv.mode = ParticleSystemInheritVelocityMode.Initial; iv.curve = 0.5f;
             var r = sparks.GetComponent<ParticleSystemRenderer>();
@@ -493,6 +493,7 @@ public class Hadouken : MonoBehaviour
             {
                 npc.MarkPlayerHit();
                 npc.Wreck();
+                SuddenStopHazard.NotifyBlasted(npc);   // 打掉的是「前車急煞」那台：這一關的急煞解除，算玩家處理掉了
                 var body = npc.Body;
                 if (body != null)
                 {

@@ -21,6 +21,9 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
     public bool invertSteer;
     [Tooltip("水晶球方向盤：別的車、行人、障礙物這些會動的東西直接穿過去（地面、建築照樣會撞）")]
     public bool ghostThrough;
+    [Tooltip("水晶球還能穿幾次；用完水晶球碎掉，不能再穿、方向恢復正常")]
+    public int ghostCharges = 3;
+    const int GhostChargesMax = 3;
     [Tooltip("街機搖桿：搓招 ↓↘→＋攻擊鍵 從車頭發射波動拳（Hadouken.cs、PlayerVehicleInput）")]
     public bool hadouken;
 
@@ -906,13 +909,20 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
         w.chunk = null;
     }
 
-    // ───────── 水晶球方向盤：穿透障礙物 ─────────
+    // ───────── 水晶球方向盤：穿透障礙物（3 次） ─────────
     // 車子附近有 Rigidbody 的東西（NPC 車、行人、三角錐、瓦斯桶、別人掉的零件……）全部跟自己的碰撞體互相忽略；
     // 沒有 Rigidbody 的（地面、建築、路燈）照樣會撞。自己車上的東西（乘客、貨物、零件）不算。
+    // 真的穿進某個東西裡面才算用掉一次（0.6 秒內連續穿過的算同一次，例如行人的手腳、一堆瓦斯桶）；
+    // 穿的時候整台車變成粉紫色的靈魂狀態（GhostAura）。用完 3 次：等車子從東西裡完全出來，
+    // 水晶球碎掉（音效＋碎片），碰撞恢復，左右顛倒也解除，方向變回正常。
     readonly HashSet<Collider> ghostIgnored = new HashSet<Collider>();
     readonly List<Collider> ghostOwn = new List<Collider>();
+    readonly List<Collider> ghostPairA = new List<Collider>(), ghostPairB = new List<Collider>();   // 忽略過的碰撞（碎掉時要還原）
+    readonly HashSet<Object> ghostCounted = new HashSet<Object>();
     static readonly Collider[] ghostBuf = new Collider[96];
     int ghostOwnCount = -1;
+    float ghostLastCount = -99f;
+    bool ghostBreakPending;
 
     void GhostStep()
     {
@@ -931,8 +941,60 @@ public class VehicleDriver : MonoBehaviour, IVehicleController
             if (o.transform.IsChildOf(transform)) continue;   // 自己車上的
             if (!ghostIgnored.Add(o)) continue;
             foreach (var mine in ghostOwn)
-                if (mine != null && !mine.isTrigger) Physics.IgnoreCollision(mine, o, true);
+                if (mine != null && !mine.isTrigger) { Physics.IgnoreCollision(mine, o, true); ghostPairA.Add(mine); ghostPairB.Add(o); }
         }
+
+        // 車子現在佔的範圍
+        Bounds car = default(Bounds);
+        bool any = false;
+        foreach (var mine in ghostOwn)
+        {
+            if (mine == null || mine.isTrigger || !mine.enabled) continue;
+            if (!any) { car = mine.bounds; any = true; } else car.Encapsulate(mine.bounds);
+        }
+        if (!any) return;
+        car.Expand(-0.2f);   // 擦邊不算
+
+        bool inside = false;
+        for (int i = 0; i < n; i++)
+        {
+            var o = ghostBuf[i];
+            if (o == null || o.isTrigger || o.attachedRigidbody == null || o.transform.IsChildOf(transform)) continue;
+            if (!o.bounds.Intersects(car)) continue;
+            inside = true;
+            var npc = o.GetComponentInParent<SimpleVehicle>();
+            Object key = npc != null ? (Object)npc : o.attachedRigidbody;
+            if (ghostCounted.Add(key) && Time.time - ghostLastCount > 0.6f && !ghostBreakPending)
+            {
+                ghostLastCount = Time.time;
+                ghostCharges--;
+                Sfx.Play("ghost_pass", 0.8f, 1f, 0.08f, 0.2f);
+                var lv = FindAnyObjectByType<LevelRunner>();
+                // 剩幾次／總共幾次：用一次 2/3、再一次 1/3、用完 0/3
+                int left = Mathf.Clamp(ghostCharges, 0, GhostChargesMax);
+                if (lv != null && lv.Hud != null) lv.Hud.Banner("靈魂穿透 " + left + "/" + GhostChargesMax, new Color(0.85f, 0.5f, 1f));
+                if (ghostCharges <= 0) ghostBreakPending = true;
+            }
+        }
+        if (inside) GhostAura.For(this).Keep(0.35f);
+
+        // 用完了：等車子完全從東西裡出來才碎（不然碰撞一恢復，兩台車卡在一起會被彈飛）
+        if (ghostBreakPending && !inside) BreakCrystal();
+    }
+
+    void BreakCrystal()
+    {
+        ghostBreakPending = false;
+        ghostThrough = false;
+        invertSteer = false;   // 水晶球碎了：方向恢復正常（往左打就往左）
+        inSteer = -inSteer;   // 這一格就照正常方向
+        for (int i = 0; i < ghostPairA.Count; i++)
+            if (ghostPairA[i] != null && ghostPairB[i] != null) Physics.IgnoreCollision(ghostPairA[i], ghostPairB[i], false);
+        ghostPairA.Clear(); ghostPairB.Clear();
+        ghostIgnored.Clear();
+        GhostAura.For(this).Shatter();
+        var lv = FindAnyObjectByType<LevelRunner>();
+        if (lv != null && lv.Hud != null) lv.Hud.Banner("水晶球碎了！方向恢復正常", new Color(0.85f, 0.5f, 1f));
     }
 
     void RefreshIgnores()

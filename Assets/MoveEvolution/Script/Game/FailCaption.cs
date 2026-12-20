@@ -226,7 +226,7 @@ public class FailCaption : MonoBehaviour
             case FailKind.HitPedestrian:
                 if (level.KidCounter)   // 1/3 彩蛋：小孩反擊，只出這一句
                 {
-                    l.Add("小孩：「這是我爸爸在夏威夷教我的拳擊。」");
+                    l.Add("小孩：「這是我爸爸在夏威夷教我的。」");
                     break;
                 }
                 l.Add("小孩沒事，但你的評價有事");

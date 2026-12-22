@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
@@ -82,6 +82,7 @@ public static class PartFactory
     }
 
     // 原本的方塊/圓柱外觀
+    static Material primitiveMat;
     static void CreatePrimitiveVisual(Transform root, PartDef def, float cellSize)
     {
         GameObject visual = GameObject.CreatePrimitive(def.shape);
@@ -91,6 +92,9 @@ public static class PartFactory
         if (def.IsWheel) { sc.x *= def.WheelRadiusMul; sc.z *= def.WheelRadiusMul; }
         visual.transform.localScale = sc;
         visual.transform.localEulerAngles = def.euler;
+        // 一定要自己給 URP 材質：內建形狀的預設材質打包後不支援 URP，會變粉紅色
+        if (primitiveMat == null) primitiveMat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "PartPrimitive" };
+        visual.GetComponent<Renderer>().sharedMaterial = primitiveMat;
         PartVisual.SetColor(visual.GetComponent<Renderer>(), def.color);   // 不複製材質（.material 會留下回收不掉的材質）
     }
 

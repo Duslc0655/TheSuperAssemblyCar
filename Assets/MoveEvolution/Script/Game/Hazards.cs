@@ -251,7 +251,7 @@ public class KidHazard : Hazard
     int phase;        // 0 等待、1 衝出、2 嚇到停住、3 走掉、4 被撞飛（物理）、5 反擊演出中
 
     /// <summary>撞到小孩時觸發「小孩反擊」彩蛋的機率。</summary>
-    public const float CounterChance = 1f / 3f;
+    public const float CounterChance = 1f / 2f;
     /// <summary>測試用：1 = 每次都反擊、0 = 每次都撞飛、-1 = 照機率。</summary>
     public static int ForceCounter = -1;
     float timer;
@@ -387,8 +387,8 @@ public class KidHazard : Hazard
 
     /// <summary>
     /// 玩家的車撞到小孩：
-    ///   2/3：小孩變成物理物件，被車子撞飛（照撞擊時的車速往前上方飛、亂轉）
-    ///   1/3：小孩反擊彩蛋（KidCounter）——小孩站著不動，一拳把車子打爛
+    ///   1/2：小孩變成物理物件，被車子撞飛（照撞擊時的車速往前上方飛、亂轉）
+    ///   1/2：小孩反擊彩蛋（KidCounter）——小孩站著不動，一拳把車子打爛
     /// </summary>
     public void OnPlayerHit(Collision c)
     {

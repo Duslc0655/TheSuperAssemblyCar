@@ -41,6 +41,8 @@ public class CityTestDrive : MonoBehaviour
     public RoadDriver AI => ai;
 
     LevelRunner level;
+    /// <summary>目前的關卡（沒接委託是 null）；MusicPlayer 用。</summary>
+    public LevelRunner Level => level;
     int goalNode = -1;
 
     public void SetPlayerInput(bool on)

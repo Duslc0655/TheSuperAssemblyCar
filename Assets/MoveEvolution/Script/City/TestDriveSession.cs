@@ -35,6 +35,16 @@ public static class TestDriveSession
         SceneManager.LoadScene(CityScene);
     }
 
+    /// <summary>回到封面標題（重置進度後）：把帶在身上的車、委託都丟掉。</summary>
+    public static void BackToTitle()
+    {
+        Reset();
+        OrderBook.Current = null;
+        OrderBook.Free = false;
+        Time.timeScale = 1f;
+        SceneManager.LoadScene(CityScene);   // GoingToCity = false → TitleScreen 會顯示封面
+    }
+
     public static void BackToFactory(bool openOrders = false)
     {
         OpenOrders = openOrders;

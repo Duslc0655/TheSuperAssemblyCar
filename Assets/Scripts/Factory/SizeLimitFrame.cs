@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -86,6 +86,8 @@ public class SizeLimitFrame : MonoBehaviour
             DestroyImmediate(go.GetComponent<Collider>());   // 不能擋到放零件的射線
             go.transform.SetParent(frameRoot, false);
             var r = go.GetComponent<Renderer>();
+            // 一定要自己給 URP 材質：內建方塊的預設材質打包後不支援 URP，會變粉紅色
+            r.sharedMaterial = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "SizeLimitFrame" };
             r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             r.receiveShadows = false;
             edges[i] = go.transform;

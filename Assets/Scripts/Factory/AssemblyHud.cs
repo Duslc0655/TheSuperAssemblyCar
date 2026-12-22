@@ -1498,6 +1498,15 @@ public class AssemblyHud : MonoBehaviour
             return;
         }
 
+        // 正在看新手教學的說明：只更新畫面，不處理操作
+        if (TutorialGuide.Modal)
+        {
+            if (builtTab != tab) SetTab(tab);
+            GamepadNav.BuildFocus = null;
+            if (Time.unscaledTime >= nextRefresh) { nextRefresh = Time.unscaledTime + 0.2f; RefreshLoad(); RefreshCard(); RefreshTiles(); }
+            return;
+        }
+
         // ── 上一步／下一步（Ctrl+Z／Ctrl+Y）、E 重置車庫 ──
         history.Track(builder);
         if (GameInput.UndoPressed) DoUndo();
@@ -1570,6 +1579,59 @@ public class AssemblyHud : MonoBehaviour
     }
 
     void OnEnable() { cardFor = -1; }
+
+    // ───────── 給新手教學（TutorialGuide）用 ─────────
+
+    /// <summary>存檔視窗、確認框開著（教學先藏起來）。</summary>
+    public bool Busy => (saveRoot != null && saveRoot.activeSelf) || (confirmRoot != null && confirmRoot.activeSelf);
+    public RectTransform CardRect => cardRect;
+    public RectTransform GoRect => (RectTransform)root.transform.Find("Go");
+
+    public OrderCheck CheckOrder()
+    {
+        var parts = new List<PartDef>();
+        foreach (var kv in builder.Blocks)
+        {
+            var info = kv.Value != null ? kv.Value.GetComponent<BlockInfo>() : null;
+            if (info != null) parts.Add(info.def);
+        }
+        parts.AddRange(EquipmentCatalog.Defs(builder.equip));
+        parts.AddRange(EquipmentCatalog.MatDefs(builder.Blocks));
+        return OrderCheck.Evaluate(OrderBook.Current, parts);
+    }
+
+    public enum GuideStage { Panel, Tab, Back, Kind, Tile, Place }
+
+    /// <summary>要拿到這一類零件，現在該按哪裡：打開面板 → 分頁 → 種類 → 零件 → 放到車上（Place 沒有按鈕，回傳 null）。</summary>
+    public RectTransform GuideTarget(PartType want, out GuideStage stage, out string name)
+    {
+        Kind k = want == PartType.Chassis ? Kind.Base : KindOfPart(want);
+        Tab t = TabOfKind(k);
+        name = "";
+        if (panelSize == PanelSize.Collapsed) { stage = GuideStage.Panel; return (RectTransform)sizeBtn.transform; }
+        if (tab != t) { stage = GuideStage.Tab; name = TabNames[(int)t]; return (RectTransform)tabBtns[(int)t].transform; }
+        if (kind == null)
+        {
+            stage = GuideStage.Kind; name = KindNames[(int)k];
+            foreach (var tv in tiles) if (tv.kind == (int)k && tv.btn != null) return (RectTransform)tv.btn.transform;
+            return null;
+        }
+        if (kind.Value != k) { stage = GuideStage.Back; return (RectTransform)root.transform.Find("Orders"); }
+
+        var sel = builder.SelectedIndex >= 0 ? PartCatalog.All[builder.SelectedIndex] : null;
+        if (want != PartType.Chassis && sel != null && sel.type == want && PlayerProgress.IsUnlocked(sel)) { stage = GuideStage.Place; return null; }
+        stage = GuideStage.Tile;
+        foreach (var tv in tiles)
+        {
+            if (tv.btn == null) continue;
+            if (want == PartType.Chassis ? tv.chassis != null : tv.part >= 0 && PartCatalog.All[tv.part].type == want && PlayerProgress.IsUnlocked(PartCatalog.All[tv.part]))
+            {
+                name = want == PartType.Chassis ? ChassisCatalog.Find(tv.chassis).name : PartCatalog.All[tv.part].displayName;
+                return (RectTransform)tv.btn.transform;
+            }
+        }
+        return null;
+    }
 
     // ───────── 手把 ─────────
 

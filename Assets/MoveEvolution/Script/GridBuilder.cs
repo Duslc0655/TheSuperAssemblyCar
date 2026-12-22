@@ -182,6 +182,7 @@ public class GridBuilder : MonoBehaviour
         var mouse = Mouse.current;
         var kb = Keyboard.current;
         if (mouse == null || cam == null) return;
+        if (TutorialGuide.Modal) { if (ghost != null) ghost.SetActive(false); HidePadCursor(); return; }   // 正在看教學說明：不能拼裝
 
         Vector2 mp = mouse.position.ReadValue();
         bool overPanel = !testDriving && panelRect.Contains(new Vector2(mp.x, Screen.height - mp.y));

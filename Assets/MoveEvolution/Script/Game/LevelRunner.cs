@@ -225,6 +225,7 @@ public class LevelRunner : MonoBehaviour
 
     // 任務失敗（或小孩反擊一開始）：路面上的事件提示色塊（前車急煞的紅圈、小孩的黃圈…）和綠色終點跟導航線一起漸淡，淡完就關掉
     bool failFading, fadeUnscaled;
+    public bool FailFading => failFading;   // 小孩反擊演出中：MusicPlayer 先把音樂收掉
     float hintFade;
     readonly List<Material> hintMats = new List<Material>();
     readonly List<float> hintAlpha0 = new List<float>();

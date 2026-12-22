@@ -5,7 +5,7 @@ using UnityEngine.InputSystem;
 
 /// <summary>
 /// 街機搖桿的必殺技：搓招 ↓↘→ ＋ 攻擊鍵 → 從車頭發射波動拳。
-///   一般：鍵盤 S → （S＋D）→ D ＋ 滑鼠左鍵；手把 ↓ ↘ → ＋ □ ／ × ／ ○ 任一個
+///   一般：鍵盤 S → （S＋D）→ D ＋ 滑鼠左鍵；手把 ↓ ↘ → ＋ □（輕：慢）／ ×（中）／ ○（重：快）。滑鼠固定是中
 ///   OD  ：同樣的搓招 ＋ 兩個攻擊鍵一起按（鍵盤：滑鼠左右鍵一起；手把：□×、□○、×○ 任兩個）→ 藍＋黃、打兩下
 /// 方向用「數字鍵盤表示法」記：2 = 下、3 = 右下、6 = 右（格鬥遊戲的慣例，右 = 前）。
 /// 搓完方向後 ButtonGrace 秒內按攻擊鍵才算；整個方向從 ↓ 到 → 要在 Window 秒內。
@@ -14,7 +14,7 @@ using UnityEngine.InputSystem;
 /// </summary>
 public class HadoukenMotion
 {
-    public enum Shot { None, Normal, OD }
+    public enum Shot { None, Light, Medium, Heavy, OD }
 
     public const float Window = 0.5f;        // ↓ 到 → 最多幾秒
     public const float ButtonGrace = 0.3f;   // 搓完方向後幾秒內要按攻擊鍵
@@ -46,7 +46,7 @@ public class HadoukenMotion
         {
             int other = a >= 0 && a != pendingBtn ? a : b >= 0 && b != pendingBtn ? b : -1;
             if (other >= 0 && Pair(pendingBtn, other)) return Fire(now, Shot.OD);
-            if (now - pendingAt >= SimulWindow) return Fire(now, Shot.Normal);
+            if (now - pendingAt >= SimulWindow) return Fire(now, Strength(pendingBtn));
             return Shot.None;
         }
 
@@ -64,6 +64,9 @@ public class HadoukenMotion
         hist.Clear();
         return s;
     }
+
+    // 單按一個鍵的輕重：□ 輕、○ 重，其他（×、滑鼠）中
+    static Shot Strength(int btn) { return btn == 2 ? Shot.Light : btn == 4 ? Shot.Heavy : Shot.Medium; }
 
     // 哪兩個鍵算 OD：滑鼠左＋右；手把 □×○ 任兩個（混著按也算）
     static bool Pair(int x, int y)
@@ -151,6 +154,8 @@ public class HadoukenMotion
 public class Hadouken : MonoBehaviour
 {
     public const float Speed = 24f;        // m/s，再加上車子往前的速度（OD ×1.15）
+    public const float LightSpeedMul = 0.65f;   // 輕（□）：慢波動，15.6 m/s
+    public const float HeavySpeedMul = 1.5f;    // 重（○）：快波動，36 m/s
     public const float Radius = 0.45f;     // OD ×1.25
     public const float Life = 2.5f;        // 飛幾秒沒打到東西就消散
     public const float LaunchSpeed = 15f;  // NPC 被打到往前飛的速度（m/s）
@@ -173,8 +178,11 @@ public class Hadouken : MonoBehaviour
     Light lamp;
     bool dying;
 
-    public static void Fire(VehicleDriver d, bool od = false)
+    public static void Fire(VehicleDriver d, HadoukenMotion.Shot shot = HadoukenMotion.Shot.Medium)
     {
+        if (shot == HadoukenMotion.Shot.None) return;
+        bool od = shot == HadoukenMotion.Shot.OD;
+        float speedMul = od ? 1.15f : shot == HadoukenMotion.Shot.Light ? LightSpeedMul : shot == HadoukenMotion.Shot.Heavy ? HeavySpeedMul : 1f;
         var t = d != null ? d.VehicleTransform : null;
         if (t == null) return;
         Sfx.Play("hadouken", od ? 1f : 0.85f, od ? 0.85f : 1f, 0.05f, 0.1f);
@@ -206,7 +214,7 @@ public class Hadouken : MonoBehaviour
         h.radius = Radius * (od ? 1.25f : 1f);
         var rb = t.GetComponent<Rigidbody>();
         float carF = rb != null ? Mathf.Max(0f, Vector3.Dot(rb.linearVelocity, dir)) : 0f;
-        h.vel = dir * (Speed * (od ? 1.15f : 1f) + carF);
+        h.vel = dir * (Speed * speedMul + carF);
         foreach (var c in d.GetComponentsInChildren<Collider>()) h.ignore.Add(c);
         h.owner = d;
         h.Build();
@@ -506,6 +514,8 @@ public class Hadouken : MonoBehaviour
                 c.attachedRigidbody.AddForce((dir * LaunchSpeed * 0.8f + Vector3.up * LaunchUp * 0.6f) * power, ForceMode.VelocityChange);
             }
         }
+        // 打中的聲音只在這裡播（hadouken.wav 只剩發射的「咻」）；OD 第二下小聲一點、高一點
+        Sfx.At("hadouken_hit", point, power >= 1f ? 1f : 0.8f, od ? (power >= 1f ? 0.9f : 1.05f) : 1f, 0.05f);
         var go = new GameObject("HadoukenBurst");
         go.transform.position = point;
         go.AddComponent<HadoukenBurst>().od = od;

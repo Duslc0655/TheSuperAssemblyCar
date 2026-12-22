@@ -64,6 +64,18 @@ public class FactoryMenu : MonoBehaviour
     public bool InAssembly => mode == Mode.Assembly;
     public void OpenOrders() { SetMode(Mode.Orders); }
 
+    // ───── 給新手教學（TutorialGuide）用：現在在哪個畫面、箭頭要指哪裡 ─────
+    public bool OrdersOpen => mode == Mode.Orders;
+    public Commission Viewing => viewing;
+    public Button OrdersButton => ordersBtn;
+    public Button StartButton => startBtn;
+    public RectTransform SummaryRect => summary;
+    public Button TileOf(Commission c)
+    {
+        int i = CommissionBook.All.IndexOf(c);
+        return tileBtns != null && i >= 0 && i < tileBtns.Length ? tileBtns[i] : null;
+    }
+
     /// <summary>離開組裝：從哪裡進來就回到哪裡（自由組裝 → 「自由組裝」鍵；委託 → 訂單列表上那位顧客）。</summary>
     public void BackFromAssembly()
     {
@@ -132,6 +144,7 @@ public class FactoryMenu : MonoBehaviour
         SetMode(TestDriveSession.OpenOrders ? Mode.Orders : TestDriveSession.ReturningToFactory ? Mode.Assembly : Mode.None);
         TestDriveSession.OpenOrders = false;
         RefreshDrive();
+        if (!TutorialGuide.Done) gameObject.AddComponent<TutorialGuide>().Init(this, hud, builder);   // 第一次玩（或重置進度後）：新手教學
     }
 
     void Build()
@@ -240,6 +253,7 @@ public class FactoryMenu : MonoBehaviour
             Flash("還不能出發：" + err);
             return;
         }
+        TutorialGuide.Complete();   // 成功出發＝教學結束
         TestDriveSession.GoToCity(bp, false);
     }
 
@@ -313,10 +327,69 @@ public class FactoryMenu : MonoBehaviour
         PlayerProgress.UnlockAllCommissions = false;
         var reset = UiKit.Button(gridView.transform, "Reset", "重置進度", 18, new Color(0.55f, 0.3f, 0.3f, 1f));
         UiKit.Anchor((RectTransform)reset.transform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(30f, 26f), new Vector2(150f, 46f));
-        reset.onClick.AddListener(() => { PlayerProgress.ResetAll(); RefreshTiles(); });
+        reset.onClick.AddListener(OpenReset);
 
         var note = UiKit.Label(gridView.transform, "Note", "點顧客看訂單詳情", 22, FontStyle.Normal, new Color(0.4f, 0.4f, 0.4f));
         UiKit.Anchor(note.rectTransform, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-30f, 30f), new Vector2(300f, 40f));
+    }
+
+    // ───── 重置進度：先跳確認框，按確定才清掉，然後淡出回到封面標題 ─────
+    GameObject resetRoot;
+    Button resetCancel;
+    bool resetting;
+    public bool ResetOpen => resetting || (resetRoot != null && resetRoot.activeSelf);
+
+    void OpenReset()
+    {
+        if (resetting) return;
+        if (resetRoot == null) BuildReset();
+        resetRoot.SetActive(true);
+        GamepadNav.Focus(resetCancel.gameObject);   // 預設選「取消」
+    }
+
+    void CloseReset()
+    {
+        if (resetting) return;
+        resetRoot.SetActive(false);
+        if (tileBtns != null && tileBtns.Length > 0) GamepadNav.Focus(tileBtns[0].gameObject);
+    }
+
+    void BuildReset()
+    {
+        var cv = UiKit.NewCanvas("ResetCanvas", 70);   // 蓋在新手教學（60）上面
+        cv.transform.SetParent(transform, false);
+        resetRoot = cv.gameObject;
+        var dim = UiKit.Panel(cv.transform, "Dim", new Color(0f, 0f, 0f, 0.6f));   // 也擋住後面的按鈕
+        UiKit.Stretch(dim.rectTransform);
+        var box = UiKit.Panel(cv.transform, "ResetBox", new Color(0.97f, 0.95f, 0.90f, 1f));
+        UiKit.Anchor(box.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(640f, 300f));
+        var t = UiKit.Label(box.rectTransform, "Title", "確定要重置進度嗎？", 40, FontStyle.Bold, new Color(0.15f, 0.15f, 0.15f));
+        UiKit.Anchor(t.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -34f), new Vector2(600f, 56f));
+        var s = UiKit.Label(box.rectTransform, "Sub", "點數、口碑、星數、解鎖的零件都會清掉，\n並回到主標題。", 24, FontStyle.Normal, new Color(0.38f, 0.38f, 0.38f));
+        UiKit.Anchor(s.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -100f), new Vector2(600f, 76f));
+        var ok = UiKit.Button(box.rectTransform, "Ok", "確定重置", 28, new Color(0.62f, 0.20f, 0.18f, 1f));
+        UiKit.Anchor((RectTransform)ok.transform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(-135f, 28f), new Vector2(240f, 70f));
+        resetCancel = UiKit.Button(box.rectTransform, "Cancel", "取消", 28, new Color(0.35f, 0.36f, 0.40f, 1f));
+        UiKit.Anchor((RectTransform)resetCancel.transform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(135f, 28f), new Vector2(240f, 70f));
+        ok.onClick.AddListener(() => { if (!resetting) StartCoroutine(ResetAndGoTitle(cv.transform)); });
+        resetCancel.onClick.AddListener(CloseReset);
+        ok.navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnRight = resetCancel, selectOnLeft = resetCancel };
+        resetCancel.navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnLeft = ok, selectOnRight = ok };
+    }
+
+    System.Collections.IEnumerator ResetAndGoTitle(Transform cv)
+    {
+        resetting = true;
+        PlayerProgress.ResetAll();   // 新手教學的紀錄也會一起清掉
+        var fade = UiKit.Panel(cv, "Fade", new Color(0f, 0f, 0f, 0f));
+        UiKit.Stretch(fade.rectTransform);
+        for (float t = 0f; t < 0.5f; t += Time.unscaledDeltaTime)
+        {
+            fade.color = new Color(0f, 0f, 0f, Mathf.Clamp01(t / 0.5f));
+            yield return null;
+        }
+        fade.color = Color.black;
+        TestDriveSession.BackToTitle();
     }
 
     void RefreshTiles()
@@ -632,6 +705,13 @@ public class FactoryMenu : MonoBehaviour
     // 組裝時，畫面上方：預設一行按鍵提示（F1 展開完整說明＋紅框狀態）；有方塊超出紅框時一定會提醒
     void Update()
     {
+        if (resetRoot != null && resetRoot.activeSelf)   // 重置確認框開著：返回＝取消
+        {
+            if (GameInput.MenuBackPressed) CloseReset();
+            return;
+        }
+        if (TutorialGuide.Modal) return;   // 正在看教學說明
+
         // 返回（手把 B／Esc）：訂單詳細 → 訂單列表 → 收起
         if (GamepadNav.MenuContext && GameInput.MenuBackPressed && mode == Mode.Orders)
         {

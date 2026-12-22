@@ -28,7 +28,7 @@ public class PlayerVehicleInput : MonoBehaviour
         {
             if (motion == null) motion = new HadoukenMotion();
             var shot = motion.Update();
-            if (shot != HadoukenMotion.Shot.None) Hadouken.Fire(drv, shot == HadoukenMotion.Shot.OD);   // OD：兩個攻擊鍵一起按
+            if (shot != HadoukenMotion.Shot.None) Hadouken.Fire(drv, shot);   // □ 輕（慢）、×／滑鼠 中、○ 重（快）、兩個鍵一起按 OD
         }
 
         if (back > 0f)

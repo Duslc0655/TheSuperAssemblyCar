@@ -135,6 +135,7 @@ public static class PlayerProgress
         PlayerPrefs.DeleteKey(Prefix + "points");
         PlayerPrefs.DeleteKey(Prefix + "rep");
         PlayerPrefs.DeleteKey(Prefix + "allc");
+        TutorialGuide.ResetDone();   // 新手教學重新出現
         foreach (var d in PartCatalog.All) PlayerPrefs.DeleteKey(Prefix + "part_" + d.PartKey);
         foreach (var c in CommissionBook.All)
         {
